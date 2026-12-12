@@ -37,7 +37,7 @@ async function resolvePublicUrl(value: string) {
   const family = isIP(hostname);
   const addresses = family ? [{ address: hostname, family }] : await lookup(hostname, { all: true });
   if (!addresses.length || !addresses.every(({ address }) => isPublicAddress(address))) {
-    throw new Error("URL resolves to a private or reserved network.");
+    throw new Error("URL host is not allowed because it resolves to a private or reserved network.");
   }
   return { url, hostname, addresses };
 }
