@@ -15,30 +15,22 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Current dependency report
-        run: |
-          npm audit --package-lock-only || true
-          npm outdated --workspaces --include-workspace-root || true
-      - name: Resolve framework patches
+      - name: Resolve framework and dependency patches
         run: |
           node <<'NODE'
           const fs = require('node:fs');
-          for (const file of ['package.json','apps/web/package.json']) {
-            const pkg = require('./'+file);
-            for (const deps of [pkg.dependencies, pkg.devDependencies, pkg.overrides].filter(Boolean)) {
-              for (const name of ['react','react-dom']) if (deps[name]) deps[name] = '19.2.9';
-              for (const name of ['next','eslint-config-next']) if (typeof deps[name] === 'string') deps[name] = '^16.5.1';
-            }
-            if (pkg.overrides) {
-              delete pkg.overrides.next.sharp;
-              delete pkg.overrides.sharp;
-            }
-            if (pkg.dependencies.sharp) pkg.dependencies.sharp = '^0.35.6';
-            fs.writeFileSync(file, JSON.stringify(pkg, null, 2)+'\n');
-          }
+          const changes = {"package.json":"{\n  \"name\": \"card-show-nation\",\n  \"private\": true,\n  \"workspaces\": [\n    \"apps/*\",\n    \"packages/*\"\n  ],\n  \"scripts\": {\n    \"dev\": \"turbo run dev\",\n    \"build\": \"turbo run build\",\n    \"lint\": \"turbo run lint\",\n    \"typecheck\": \"tsc --noEmit -p apps/web/tsconfig.json\",\n    \"test:web\": \"node scripts/run-web-tests.mjs\",\n    \"test:e2e\": \"playwright test\",\n    \"test:e2e:public\": \"playwright test e2e/public-discovery.spec.ts e2e/privacy-consent.spec.ts\",\n    \"secrets:scan\": \"powershell -ExecutionPolicy Bypass -File ./scripts/scan-secrets.ps1\",\n    \"verify:tcdb-links\": \"tsx scripts/verify-tcdb-links.ts\",\n    \"verify:import-sources\": \"tsx --tsconfig apps/web/tsconfig.json scripts/verify-import-sources.ts\",\n    \"verify:kansas-shows\": \"tsx --tsconfig apps/web/tsconfig.json scripts/verify-kansas-card-shows.ts\",\n    \"db:generate\": \"turbo run db:generate\",\n    \"db:push\": \"turbo run db:push\",\n    \"db:migrate\": \"turbo run db:migrate\",\n    \"db:deploy\": \"turbo run db:deploy\",\n    \"db:seed\": \"turbo run db:seed\",\n    \"db:studio\": \"cd packages/db && npx prisma studio\"\n  },\n  \"devDependencies\": {\n    \"@playwright/test\": \"^1.62.0\",\n    \"@types/node\": \"^20.14.0\",\n    \"@types/react-dom\": \"19.2.2\",\n    \"konva\": \"8.4.3\",\n    \"react\": \"19.2.9\",\n    \"react-dom\": \"19.2.9\",\n    \"react-reconciler\": \"0.33.0\",\n    \"turbo\": \"^2.9.14\",\n    \"typescript\": \"^5.5.0\"\n  },\n  \"overrides\": {\n    \"react\": \"19.2.9\",\n    \"react-dom\": \"19.2.9\",\n    \"@types/react\": \"19.2.2\",\n    \"@types/react-dom\": \"19.2.2\",\n    \"next\": {\n      \"postcss\": \"8.5.24\"\n    },\n    \"konva\": \"8.4.3\",\n    \"react-reconciler\": \"0.33.0\",\n    \"postcss\": \"8.5.24\",\n    \"undici\": \"6.29.2\",\n    \"uuid\": \"14.0.0\"\n  },\n  \"packageManager\": \"npm@10.8.0\",\n  \"engines\": {\n    \"node\": \">=22.12.0\"\n  },\n  \"dependencies\": {\n    \"@neondatabase/serverless\": \"^1.1.0\",\n    \"@prisma/adapter-neon\": \"^7.7.0\",\n    \"google-auth-library\": \"^10.9.1\",\n    \"resend\": \"^6.12.2\",\n    \"ws\": \"^8.22.3\"\n  }\n}\n","apps/web/package.json":"{\n  \"name\": \"@csn/web\",\n  \"version\": \"0.1.0\",\n  \"private\": true,\n  \"scripts\": {\n    \"dev\": \"next dev\",\n    \"build\": \"prisma generate --schema=../../packages/db/prisma/schema.prisma && next build --webpack\",\n    \"vercel-build\": \"node scripts/vercel-build.mjs\",\n    \"start\": \"next start\",\n    \"lint\": \"eslint . --ext .js,.ts,.tsx --max-warnings=0\"\n  },\n  \"dependencies\": {\n    \"@csn/db\": \"*\",\n    \"@neondatabase/serverless\": \"0.10.0\",\n    \"@prisma/adapter-neon\": \"5.22.0\",\n    \"@prisma/client\": \"5.22.0\",\n    \"@vercel/analytics\": \"^2.0.1\",\n    \"@vercel/blob\": \"^2.3.3\",\n    \"clsx\": \"^2.1.1\",\n    \"google-auth-library\": \"^10.9.1\",\n    \"immer\": \"^10.1.1\",\n    \"jspdf\": \"^4.2.1\",\n    \"konva\": \"8.4.3\",\n    \"lucide-react\": \"^0.414.0\",\n    \"nanoid\": \"^3.3.18\",\n    \"next\": \"^16.5.1\",\n    \"papaparse\": \"^5.5.3\",\n    \"pdfjs-dist\": \"^4.10.38\",\n    \"react\": \"19.2.9\",\n    \"react-dom\": \"19.2.9\",\n    \"react-konva\": \"19.2.0\",\n    \"react-reconciler\": \"0.33.0\",\n    \"read-excel-file\": \"^9.3.10\",\n    \"resend\": \"^6.12.2\",\n    \"sharp\": \"^0.35.6\",\n    \"stripe\": \"^22.4.0\",\n    \"tailwind-merge\": \"^2.5.2\",\n    \"undici\": \"^6.29.2\",\n    \"ws\": \"^8.22.3\",\n    \"zustand\": \"^5.0.3\"\n  },\n  \"devDependencies\": {\n    \"@types/node\": \"^20.14.0\",\n    \"@types/papaparse\": \"^5.5.2\",\n    \"@types/react\": \"19.2.2\",\n    \"@types/react-dom\": \"19.2.2\",\n    \"autoprefixer\": \"^10.4.19\",\n    \"eslint\": \"^9.39.0\",\n    \"eslint-config-next\": \"^16.5.1\",\n    \"postcss\": \"8.5.24\",\n    \"prisma\": \"5.22.0\",\n    \"tailwindcss\": \"^3.4.6\",\n    \"typescript\": \"^5.5.0\"\n  }\n}\n"};
+          for (const [file, content] of Object.entries(changes)) fs.writeFileSync(file, content);
           NODE
           npm install --package-lock-only --ignore-scripts --no-audit
           npm audit fix --package-lock-only --ignore-scripts || npm audit --package-lock-only
+      - name: Summarize dependency changes
+        if: always()
+        run: |
+          git diff --stat
+          node -e "for(const [k,v] of Object.entries(require('./package-lock.json').packages)) if(/\/(brace-expansion|glob|minimatch|ws|undici|cross-spawn|source-map-js|sharp|zod|next|react|postcss-selector-parser|dompurify|eslint|typescript-eslint)$/.test(k)) console.log(k,v.version)"
+          sha256sum package-lock.json
+          npm audit --omit=dev --package-lock-only
       - name: Save dependency changes
         if: always()
         uses: actions/upload-artifact@v6
@@ -49,3 +41,11 @@ jobs:
             package.json
             apps/web/package.json
           retention-days: 1
+      - name: Check public service health
+        if: always()
+        run: |
+          node --input-type=module <<'NODE'
+          const r = await fetch('https://www.cardshownation.com/api/health/app', {headers: {'User-Agent':'CardShowNation-Health/1.0 (+https://www.cardshownation.com)'},signal:AbortSignal.timeout(20000)});
+          console.log('Public health',r.status, r.headers.get('server'),r.headers.get('cf-mitigated'),r.headers.get('content-type'));
+          if (r.ok) console.log('App status', (await r.json()).status);
+          NODE
