@@ -1,0 +1,51 @@
+name: Dependency maintenance
+on:
+  push:
+    branches: [maintenance/december-2026-dependencies]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Current dependency report
+        run: |
+          npm audit --package-lock-only || true
+          npm outdated --workspaces --include-workspace-root || true
+      - name: Resolve framework patches
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          for (const file of ['package.json','apps/web/package.json']) {
+            const pkg = require('./'+file);
+            for (const deps of [pkg.dependencies, pkg.devDependencies, pkg.overrides].filter(Boolean)) {
+              for (const name of ['react','react-dom']) if (deps[name]) deps[name] = '19.2.9';
+              for (const name of ['next','eslint-config-next']) if (typeof deps[name] === 'string') deps[name] = '^16.5.1';
+            }
+            if (pkg.overrides) {
+              delete pkg.overrides.next.sharp;
+              delete pkg.overrides.sharp;
+            }
+            if (pkg.dependencies.sharp) pkg.dependencies.sharp = '^0.35.6';
+            fs.writeFileSync(file, JSON.stringify(pkg, null, 2)+'\n');
+          }
+          NODE
+          npm install --package-lock-only --ignore-scripts --no-audit
+          npm audit fix --package-lock-only --ignore-scripts || npm audit --package-lock-only
+      - name: Save dependency changes
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: dependency-files
+          path: |
+            package-lock.json
+            package.json
+            apps/web/package.json
+          retention-days: 1
