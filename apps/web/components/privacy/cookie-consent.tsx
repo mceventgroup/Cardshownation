@@ -50,7 +50,7 @@ export function CookieConsent({ initialConsent, globalPrivacyControl }: { initia
   }
   function closePanel() {
     setVisible(false);
-    window.requestAnimationFrame(() => settingsButtonRef.current?.focus());
+    window.requestAnimationFrame(() => settingsButtonRef.current?.focus({ preventScroll: true }));
   }
   function choose(value: Consent) {
     if (value === "optional" && globalPrivacyControl) return;

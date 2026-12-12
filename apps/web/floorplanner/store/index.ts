@@ -72,11 +72,7 @@ function applyDocumentSliceToState(state: EditorState, slice: DocumentSlice): vo
   state.backgroundImages = slice.backgroundImages
   state.settings = slice.settings
   state.selectedIds = new Set()
-  state.activeTool = 'select'
-  state.activeVendorId = null
-  state.hoveredVendorId = null
-  state.selectedDoorId = null
-  state.selectedSegmentId = null
+  resetWorkspace(state)
   state.showMode = false
   state.showCaseHighlights = false
   state.showSectionColors = false
@@ -98,6 +94,33 @@ function createDocumentHash(slice: DocumentSlice): string {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type ActiveTool = 'select' | 'hand' | 'place-table' | 'place-row' | 'draw-room' | 'draw-room-circle' | 'draw-room-freehand' | 'split-room' | 'place-door' | 'measure'
+export type WorkspaceTab = 'venue' | 'tables' | 'vendors' | 'review'
+export type WorkspacePanel = 'room' | 'doors' | 'zones' | 'plan' | 'settings' | 'edit' | 'numbering' | 'measure' | 'roster' | 'cases' | 'checks'
+
+const initialPanels: Record<WorkspaceTab, WorkspacePanel | null> = {
+  venue: 'room', tables: null, vendors: 'roster', review: 'checks',
+}
+
+// Interaction state is transient. Keep selections for editing or bulk assignment.
+function stopInteraction(state: EditorState) {
+  state.activeTool = 'select'
+  state.repeatPlacement = false
+  state.activeVendorId = null
+  state.hoveredVendorId = null
+  state.doorPlacementConfig = null
+  state.selectedDoorId = null
+  state.selectedSegmentId = null
+  state.reviewUnassignedTables = false
+}
+
+function resetWorkspace(state: EditorState) {
+  stopInteraction(state)
+  state.workspaceTab = 'tables'
+  state.workspacePanel = null
+  state.rowBuilderConfig = null
+  state.tableBuilderConfig = null
+}
+
 export type DocumentSource = 'browser' | 'cloud' | 'file'
 
 type RowBuilderState = {
@@ -137,6 +160,13 @@ export interface EditorState {
   // ── UI state (ephemeral) ────────────────────────────────────────────────
   selectedIds: Set<string>
   activeTool: ActiveTool
+  workspaceTab: WorkspaceTab
+  workspacePanel: WorkspacePanel | null
+  repeatPlacement: boolean
+  setWorkspaceTab: (tab: WorkspaceTab) => void
+  setWorkspacePanel: (panel: WorkspacePanel | null) => void
+  setRepeatPlacement: (repeat: boolean) => void
+  finishPlacement: (ids: string[]) => void
   activeVendorId: VendorId | null   // vendor being assigned to tables
   hoveredVendorId: VendorId | null  // vendor hovered in roster for canvas emphasis
   selectedDoorId: string | null     // door selected for editing
@@ -151,7 +181,7 @@ export interface EditorState {
   stagePosition: Point
 
   // ── Builder configs (read by canvas mouse handlers) ────────────────────
-  tableBuilderConfig: { tableWidth: number; tableHeight: number } | null
+  tableBuilderConfig: { tableWidth: number; tableHeight: number; shape: 'round' | 'rectangle' } | null
   rowBuilderConfig: RowBuilderState | null
   doorPlacementConfig: { widthIn: number; kind: 'door' | 'entrance' } | null
 
@@ -179,7 +209,7 @@ export interface EditorState {
   setReviewUnassignedTables: (visible: boolean) => void
 
   // ── Builder config actions ─────────────────────────────────────────────
-  setTableBuilderConfig: (config: { tableWidth: number; tableHeight: number } | null) => void
+  setTableBuilderConfig: (config: { tableWidth: number; tableHeight: number; shape: 'round' | 'rectangle' } | null) => void
   setRowBuilderConfig: (config: RowBuilderState | null) => void
   setDoorPlacementConfig: (config: { widthIn: number; kind: 'door' | 'entrance' } | null) => void
 
@@ -274,6 +304,9 @@ export const useEditorStore = create<EditorState>()(
     history:       EMPTY_HISTORY,
     selectedIds:   new Set<string>(),
     activeTool:    'select',
+    workspaceTab: 'tables',
+    workspacePanel: null,
+    repeatPlacement: false,
     activeVendorId: null,
     hoveredVendorId: null,
     selectedDoorId: null,
@@ -379,6 +412,10 @@ export const useEditorStore = create<EditorState>()(
         const previousNumbers = new Map(Object.values(state.tables).map(table => [table.id, numberingFields(table)]))
         // Apply the command to document state
         applyCommand(state, command)
+        if (command.type === 'UPDATE_SETTINGS' && ('defaultTableWidth' in command.next || 'defaultTableHeight' in command.next || 'defaultTableShape' in command.next)) {
+          state.tableBuilderConfig = null
+          state.rowBuilderConfig = null
+        }
         const appliedNumbers = new Map(Object.values(state.tables).map(table => [table.id, numberingFields(table)]))
         const renumber = [
           'PLACE_TABLE', 'PLACE_TABLES', 'MOVE_TABLES', 'RESIZE_TABLE', 'ROTATE_TABLES', 'DELETE_TABLES',
@@ -492,9 +529,54 @@ export const useEditorStore = create<EditorState>()(
 
     // ── Tool actions ───────────────────────────────────────────────────────
 
+    setWorkspaceTab(tab) {
+      set(state => {
+        stopInteraction(state)
+        state.workspaceTab = tab
+        state.workspacePanel = initialPanels[tab]
+      })
+    },
+
+    setWorkspacePanel(panel) {
+      set(state => {
+        // Toggling the roster keeps the same vendor on the full-width map.
+        const togglingRoster = (panel === 'roster' && state.activeVendorId) ||
+          (panel === null && state.workspacePanel === 'roster')
+        if (!togglingRoster) stopInteraction(state)
+        state.hoveredVendorId = null
+        state.workspacePanel = panel
+      })
+    },
+
     setActiveTool(tool) {
       set(state => {
+        const doorConfig = state.doorPlacementConfig
+        stopInteraction(state)
         state.activeTool = tool
+        if (tool === 'place-table' || tool === 'place-row' || tool === 'measure') {
+          state.workspaceTab = 'tables'
+          state.workspacePanel = tool === 'measure' ? 'measure' : null
+        } else if (tool === 'place-door') {
+          state.workspaceTab = 'venue'
+          state.workspacePanel = 'doors'
+          state.doorPlacementConfig = doorConfig
+        } else if (tool === 'split-room' || tool.startsWith('draw-room')) {
+          state.workspaceTab = 'venue'
+          state.workspacePanel = 'room'
+        } else if (state.workspacePanel === 'measure' || state.workspacePanel === 'edit') {
+          state.workspacePanel = null
+        }
+      })
+    },
+
+    setRepeatPlacement(repeat) {
+      set(state => { state.repeatPlacement = repeat })
+    },
+
+    finishPlacement(ids) {
+      set(state => {
+        state.selectedIds = new Set(ids)
+        if (!state.repeatPlacement) state.activeTool = 'select'
       })
     },
 
@@ -520,9 +602,8 @@ export const useEditorStore = create<EditorState>()(
       set(state => {
         state.showMode = visible
         if (visible) {
-          state.activeTool = 'select'
-          state.activeVendorId = null
-          state.hoveredVendorId = null
+          stopInteraction(state)
+          state.workspacePanel = null
         } else {
           state.showCaseHighlights = false
           state.showSectionColors = false
@@ -620,7 +701,13 @@ export const useEditorStore = create<EditorState>()(
     },
 
     setActiveVendor(id) {
-      set(state => { state.activeVendorId = id })
+      set(state => {
+        if (id) {
+          stopInteraction(state)
+          state.workspaceTab = 'vendors'
+        }
+        state.activeVendorId = id
+      })
     },
 
     setHoveredVendor(id) {
@@ -855,11 +942,7 @@ export const useEditorStore = create<EditorState>()(
         state.backgroundImages = {}
         state.settings = { ...DEFAULT_SETTINGS, eventName: 'Untitled show' }
         state.selectedIds = new Set()
-        state.activeTool = 'select'
-        state.activeVendorId = null
-        state.hoveredVendorId = null
-        state.selectedDoorId = null
-        state.selectedSegmentId = null
+        resetWorkspace(state)
         state.showMode = false
         state.showCaseHighlights = false
         state.showSectionColors = false

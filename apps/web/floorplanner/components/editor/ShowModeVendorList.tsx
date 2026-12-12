@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useEditorStore, selectShowInventoryKey, selectTables, selectVendorAssignments, selectVendors } from '@floorplanner/store/index'
 import { resolveVendorBuckets } from '@floorplanner/lib/vendor-resolution'
 import { compressTableLabels } from '@floorplanner/lib/table-ranges'
@@ -11,7 +11,6 @@ export default function ShowModeVendorList() {
   const tables = useEditorStore(selectTables)
   const assignments = useEditorStore(selectVendorAssignments)
   const selectedInventoryKey = useEditorStore(selectShowInventoryKey)
-  const [collapsed, setCollapsed] = useState(false)
   const inventoryColorMap = useMemo(
     () => new Map(buildShowInventoryOptions(vendors).map(option => [option.key, option.color])),
     [vendors],
@@ -37,43 +36,11 @@ export default function ShowModeVendorList() {
   const selectedInventoryColor = selectedInventoryKey ? inventoryColorMap.get(selectedInventoryKey) ?? '#2563eb' : null
 
   return (
-    <aside className={`flex h-full shrink-0 flex-col border-l border-slate-200 bg-white transition-[width] duration-200 ${collapsed ? 'w-[56px]' : 'w-[320px]'}`}>
-      <div className="border-b border-slate-200 px-3 py-3">
-        <div className={`flex items-start ${collapsed ? 'justify-center' : 'justify-between gap-3'}`}>
-          {collapsed ? (
-            <button
-              type="button"
-              onClick={() => setCollapsed(false)}
-              className="rounded-full border border-slate-200 px-2 py-2 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800"
-              aria-label="Expand vendor list"
-              title="Expand vendor list"
-            >
-              ‹
-            </button>
-          ) : (
-            <>
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Vendor List</div>
-                <div className="mt-1 text-sm text-slate-600">
-                  {rows.length} vendor{rows.length === 1 ? '' : 's'}
-                  {selectedInventoryKey ? ' matching this inventory' : ''}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCollapsed(true)}
-                className="rounded-full border border-slate-200 px-2 py-2 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800"
-                aria-label="Collapse vendor list"
-                title="Collapse vendor list"
-              >
-                ›
-              </button>
-            </>
-          )}
-        </div>
+    <aside className="absolute inset-y-0 right-0 z-20 flex h-full w-[min(320px,100%)] shrink-0 flex-col border-l border-slate-200 bg-white md:static">
+      <div className="border-b border-slate-200 p-3 text-sm font-semibold text-slate-700">
+        {rows.length} vendor{rows.length === 1 ? '' : 's'}
+        {selectedInventoryKey ? ' matching this inventory' : ''}
       </div>
-
-      {!collapsed && (
       <div className="min-h-0 flex-1 overflow-y-auto">
         {rows.length === 0 ? (
           <div className="px-4 py-8 text-sm text-slate-500">
@@ -107,7 +74,6 @@ export default function ShowModeVendorList() {
           </div>
         )}
       </div>
-      )}
     </aside>
   )
 }

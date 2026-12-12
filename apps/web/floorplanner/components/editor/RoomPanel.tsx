@@ -652,7 +652,7 @@ export default function RoomPanel() {
         </div>
       )}
 
-      {!!room?.importedPolygons?.length && <p className="rounded-lg bg-blue-50 p-3 text-xs text-blue-800">{room.importedPolygons.length} imported room boundaries. Edit their corners and scale in Space → Plan → Edit walls, pillars &amp; scale.</p>}
+      {!!room?.importedPolygons?.length && <p className="rounded-lg bg-blue-50 p-3 text-xs text-blue-800">{room.importedPolygons.length} imported room boundaries. Edit their corners and scale in Venue → Plan → Edit walls, pillars &amp; scale.</p>}
       {room && room.freehandVertices && (
         <div>
           <div className="font-medium text-gray-700 mb-1">Freehand Room</div>

@@ -39,7 +39,7 @@ test('section numbering follows inward rings and keeps the chosen direction afte
     return Array.from({ length: 9 }, (_, index) => data.tables[`t${index}`].displayId);
   });
   await openEditor(page);
-  await page.getByRole('button', { name: 'Space', exact: true }).click();
+  await page.getByRole('button', { name: 'Venue', exact: true }).click();
   await page.getByRole('button', { name: 'Zones', exact: true }).click();
   await page.getByRole('button', { name: 'Preview All Sections', exact: true }).click();
   await expect(page.getByRole('img', { name: 'Proposed table numbering path' })).toBeVisible();
@@ -67,7 +67,7 @@ test('section numbering follows inward rings and keeps the chosen direction afte
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect.poll(savedLabels).toEqual(ccw);
   await openEditor(page);
-  await page.getByRole('button', { name: 'Space', exact: true }).click();
+  await page.getByRole('button', { name: 'Venue', exact: true }).click();
   await page.getByRole('button', { name: 'Zones', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Numbering Direction' })).toHaveValue('ccw');
   await expect.poll(savedLabels).toEqual(ccw);
@@ -81,7 +81,7 @@ test('section numbering follows inward rings and keeps the chosen direction afte
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('floorplanner:e2e-floorplanner:layout')!).data.settings.numberingLocked)).toBe(true);
   await openEditor(page);
-  await page.getByRole('button', { name: 'Space', exact: true }).click();
+  await page.getByRole('button', { name: 'Venue', exact: true }).click();
   await page.getByRole('button', { name: 'Zones', exact: true }).click();
   await expect(page.getByRole('checkbox', { name: /Lock table numbers/ })).toBeChecked();
   await expect.poll(savedLabels).toEqual(ccw);
@@ -91,7 +91,8 @@ test("floor planner project and vendor workflows stay understandable", async ({ 
   await openEditor(page);
 
   await expect(page.getByText("Saved on this device", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Open shows", exact: true }).click();
+  await page.getByRole("button", { name: "Project", exact: true }).click();
+  await page.getByRole("menuitem", { name: /Open saved show/ }).click();
 
   const projects = page.getByRole("dialog", { name: "Open shows" });
   await expect(projects.getByRole("textbox", { name: "Search saved shows" })).toBeVisible();
@@ -107,6 +108,10 @@ test("floor planner project and vendor workflows stay understandable", async ({ 
   await expect(page.getByText("Assigning: River City Cards")).toBeVisible();
   await expect(page.getByRole("button", { name: "Assign selection (0)" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Auto-assign open booths" })).toBeVisible();
+  await page.getByRole("button", { name: "Tables", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Select", exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole("button", { name: "Vendors", exact: true }).click();
+  await expect(page.getByText("Assigning: River City Cards")).toBeHidden();
 });
 
 test('vendor sidebar preserves filters and sorting while the map stays full height', async ({ page }) => {
@@ -181,22 +186,57 @@ test('vendor sidebar preserves filters and sorting while the map stays full heig
   await page.screenshot({ path: 'test-results/vendor-sidebar.png' });
 });
 
-test("floor planner tools become a dismissible drawer on narrow screens", async ({ page }) => {
-  await page.setViewportSize({ width: 700, height: 800 });
+test("phone keeps tabs and placement tools visible with a dismissible inspector", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
   await openEditor(page);
-
-  const toolsButton = page.getByRole("button", { name: "Open floor planner tools" });
-  await expect(toolsButton).toBeVisible();
+  const canvas = page.locator('.konvajs-content');
+  await expect(page.getByRole("button", { name: "Add row", exact: true })).toBeVisible();
   await expect(page.getByRole("complementary")).toBeHidden();
-
-  await toolsButton.click();
-  await expect(page.getByRole("complementary")).toBeVisible();
-  await expect(page.getByText("Editor tools")).toBeVisible();
-
-  await page.getByRole("button", { name: "Close editor tools" }).last().click();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await page.getByRole("button", { name: "Venue", exact: true }).click();
+  await expect(page.getByRole("complementary", { name: "Room" })).toBeVisible();
+  await page.getByRole("button", { name: "Close panel" }).click();
   await expect(page.getByRole("complementary")).toBeHidden();
+  await expect.poll(async () => (await canvas.boundingBox())?.width).toBe(390);
+  await page.getByRole('button', { name: 'More floor planner options' }).click();
+  await page.getByRole('menuitem', { name: 'Presentation view' }).click();
+  await page.getByRole('button', { name: 'Show tools', exact: true }).click();
+  await expect.poll(async () => (await canvas.boundingBox())?.width).toBe(390);
+  await page.getByRole('button', { name: 'Back to editor' }).click();
+  await expect(page.getByRole('button', { name: 'Tables', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
+test('placement is single-use unless repeated and a task switch cancels it', async ({ page }) => {
+  await openEditor(page);
+  const canvas = page.locator('.konvajs-content');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await expect.poll(async () => (await canvas.boundingBox())?.width).toBe(page.viewportSize()!.width);
+  await button('Add table').click();
+  await canvas.click({ position: { x: 200, y: 180 } });
+  await expect(button('Select')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button('Edit table')).toBeVisible();
+  await canvas.click({ position: { x: 370, y: 180 } });
+  await expect(page.getByText('1 total', { exact: true })).toBeVisible();
+  await button('Add row').click();
+  await page.getByRole('spinbutton', { name: 'Tables', exact: true }).fill('3');
+  await page.getByRole('checkbox', { name: 'Repeat' }).check();
+  await canvas.click({ position: { x: 200, y: 260 } });
+  await canvas.click({ position: { x: 200, y: 340 } });
+  await expect(page.getByText('7 total', { exact: true })).toBeVisible();
+  await expect(button('Add row')).toHaveAttribute('aria-pressed', 'true');
+  await button('Vendors').click();
+  await expect(button('Select')).toHaveAttribute('aria-pressed', 'true');
+  await canvas.click({ position: { x: 200, y: 440 } });
+  await expect(page.getByText('7 total', { exact: true })).toBeVisible();
+  await page.keyboard.press('r');
+  await expect(button('Tables')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('checkbox', { name: 'Repeat' })).not.toBeChecked();
+  await button('Add row').click();
+  await expect(button('Select')).toHaveAttribute('aria-pressed', 'true');
+  await button('Undo').click();
+  await expect(page.getByText('4 total', { exact: true })).toBeVisible();
+});
 
 test("navigation switches cleanly between moving the view and placing tables", async ({ page }) => {
   await openEditor(page);
@@ -206,13 +246,13 @@ test("navigation switches cleanly between moving the view and placing tables", a
   await expect(navigation.getByRole("button", { name: "Hand", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: /^Add table/ }).click();
   await expect(navigation.getByRole("button", { name: "Hand", exact: true })).toHaveAttribute("aria-pressed", "false");
-  await expect(page.getByText("Click the floor to add a table. Esc when finished.")).toBeVisible();
+  await expect(page.getByText("Click the floor to add a table. Esc to cancel.")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(navigation.getByRole("button", { name: "Select", exact: true })).toHaveAttribute("aria-pressed", "true");
   const initialZoom = await page.getByTestId("canvas-zoom").textContent();
-  await navigation.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
   await expect(page.getByTestId("canvas-zoom")).not.toHaveText(initialZoom!);
-  await navigation.getByRole("button", { name: "Fit room", exact: true }).click();
+  await page.getByRole("button", { name: "Fit room", exact: true }).click();
   await page.keyboard.press("h");
   await expect(navigation.getByRole("button", { name: "Hand", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
@@ -248,7 +288,10 @@ test("vertical rows place the requested count and measurements survive reload", 
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
   await expect(page.getByText('Mark 1: 20′', { exact: true })).toBeVisible();
   // Wait for the debounced local save before navigating.
-  await expect(page.getByText('Saving...', { exact: true })).toBeHidden();
+  await expect.poll(() => page.evaluate(() => {
+    const layout = JSON.parse(localStorage.getItem('floorplanner:e2e-floorplanner:layout') ?? '{}');
+    return Object.keys(layout.data?.measurements ?? {}).length;
+  })).toBe(1);
   await page.reload();
   const start = page.getByRole('button', { name: 'Start Editing' });
   await start.click();
@@ -265,6 +308,50 @@ test("vertical rows place the requested count and measurements survive reload", 
   await expect(page.getByText('Mark 1: 20′', { exact: true })).toBeHidden();
 });
 
+
+test('large shows refit when panels change and keep manual zoom', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const { DEFAULT_SETTINGS } = await import('../apps/web/floorplanner/lib/defaults');
+  await page.addInitScript((settings) => {
+    const tables = Object.fromEntries(Array.from({ length: 150 }, (_, i) => ['t'+i, {
+      id: 't'+i, roomId: 'R1', x: 96 + (i % 18) * 108, y: 96 + Math.floor(i / 18) * 120,
+      width: 96, height: 30, rotation: 0, shape: 'rectangle', tableNumber: i+1, displayId: String(i+1),
+      label: String(i+1), labelOverridden: false, rowId: null, sectionId: null, order: i, premium: false,
+    }]));
+    localStorage.setItem('floorplanner:e2e-floorplanner:layout', JSON.stringify({ version: 1, savedAt: new Date().toISOString(), data: {
+      tables, rows: {}, sections: {}, vendors: {}, vendorAssignments: {}, doors: {}, backgroundImages: {},
+      settings, room: { segments: [{ id: 'hall', x: 0, y: 0, width: 2160, height: 1224 }], circles: [], freehandVertices: null },
+    } }));
+  }, DEFAULT_SETTINGS);
+  await openEditor(page);
+  const canvas = page.locator('.konvajs-content');
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  const zoom = async () => parseInt((await page.getByTestId('canvas-zoom').innerText()), 10);
+  await expect(page.getByText('150 total', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await canvas.boundingBox())?.width).toBe(1366);
+  await expect.poll(async () => (await canvas.boundingBox())?.height).toBeGreaterThan(600);
+  await click('Fit room');
+  const fitted = await zoom();
+  expect(fitted).toBeGreaterThan(42);
+  await click('Vendors');
+  await expect.poll(zoom).toBeLessThan(fitted);
+  await click('Focus map');
+  await expect.poll(zoom).toBe(fitted);
+  await click('Zoom in');
+  const manual = await zoom();
+  await click('Venue');
+  await expect(page.getByRole('complementary', { name: 'Room' })).toBeVisible();
+  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeLessThan(1366);
+  expect(await zoom()).toBe(manual);
+  await click('Tables');
+  await click('Add row');
+  await page.getByRole('spinbutton', { name: 'Tables', exact: true }).fill('80');
+  await canvas.click({ position: { x: 500, y: 500 } });
+  await expect(page.getByText(/This full row will not fit/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add row', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await click('Cancel');
+  await expect(page.getByText('150 total', { exact: true })).toBeVisible();
+});
 
 test('a vertical row near the bottom wall shifts to fit without losing tables', async ({ page }) => {
   const { DEFAULT_SETTINGS } = await import('../apps/web/floorplanner/lib/defaults');
@@ -296,7 +383,8 @@ test('Save updates one show and New show preserves the previous plan', async ({ 
   await page.getByRole('textbox', { name: 'Floor plan title' }).fill('Saturday Show');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await page.getByRole('button', { name: 'Open shows', exact: true }).click();
+  await page.getByRole('button', { name: 'Project', exact: true }).click();
+  await page.getByRole('menuitem', { name: /Open saved show/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Open shows' });
   await expect(dialog.getByText('Saturday Show', { exact: true })).toHaveCount(1);
   await dialog.getByRole('button', { name: 'Close saved shows' }).click();
@@ -307,12 +395,14 @@ test('Save updates one show and New show preserves the previous plan', async ({ 
   await expect(page.getByRole('textbox', { name: 'Floor plan title' })).toHaveValue('Untitled show');
   await page.getByRole('textbox', { name: 'Floor plan title' }).fill('Sunday Show');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await page.getByRole('button', { name: 'Open shows', exact: true }).click();
+  await page.getByRole('button', { name: 'Project', exact: true }).click();
+  await page.getByRole('menuitem', { name: /Open saved show/ }).click();
   await dialog.getByRole('textbox', { name: 'Search saved shows' }).fill('Saturday');
   await expect(dialog.getByText(/1 table/)).toBeVisible();
   await dialog.getByRole('button', { name: 'Open Saturday Show from device' }).click();
   await expect(page.getByRole('textbox', { name: 'Floor plan title' })).toHaveValue('Saturday Show');
-  await page.getByRole('button', { name: 'Open shows', exact: true }).click();
+  await page.getByRole('button', { name: 'Project', exact: true }).click();
+  await page.getByRole('menuitem', { name: /Open saved show/ }).click();
   await expect(dialog.getByText('Sunday Show', { exact: true })).toBeVisible();
   await page.screenshot({ path: 'test-results/saved-shows.png' });
 });
@@ -332,7 +422,8 @@ test('account saves keep their destination after reload and repeated Save update
   });
   await openEditor(page);
   await page.getByRole('textbox', { name: 'Floor plan title' }).fill('Account Show');
-  await page.getByRole('button', { name: 'Open shows', exact: true }).click();
+  await page.getByRole('button', { name: 'Project', exact: true }).click();
+  await page.getByRole('menuitem', { name: /Open saved show/ }).click();
   await page.getByRole('button', { name: 'Copy current show to account' }).click();
   await expect(page.getByRole('dialog', { name: 'Open shows' }).getByRole('status')).toContainText('Saved to your account');
   await page.getByRole('button', { name: 'Close saved shows' }).click();
@@ -466,6 +557,15 @@ test('vendor sharing downloads real PDFs and images and prints one page per vend
   await dialog.getByRole('button', { name: 'Download PDF', exact: true }).click();
   const batch = await batchDownload;
   expect((await readFile((await batch.path())!)).toString('latin1').match(/\/Type \/Page\b/g)).toHaveLength(2);
+  // Observe the native print request without racing Chrome's own PDF renderer.
+  await page.evaluate(() => {
+    const open = window.open.bind(window);
+    window.open = (...args) => {
+      const popup = open(...args);
+      if (popup) popup.print = () => { popup.document.documentElement.dataset.printRequested = 'true' };
+      return popup;
+    };
+  });
   const popupPromise = page.waitForEvent('popup');
   await dialog.getByRole('button', { name: 'Print', exact: true }).click();
   const popup = await popupPromise;
@@ -473,6 +573,7 @@ test('vendor sharing downloads real PDFs and images and prints one page per vend
   await expect(popup.locator('section').first()).toContainText('Alpha Cards');
   await expect(popup.locator('section').first()).not.toContainText('Beta Collectibles');
   await expect(popup.locator('section').last()).toContainText('Beta Collectibles');
+  await expect(popup.locator('html')).toHaveAttribute('data-print-requested', 'true');
   const printed = await popup.pdf({ preferCSSPageSize: true });
   expect(printed.toString('latin1').match(/\/Type \/Page\b/g)).toHaveLength(2);
   await popup.evaluate(() => { (window as any).printCalls = 0; window.print = () => { (window as any).printCalls++ }; });
@@ -501,16 +602,16 @@ test('show preparation offers separate JPEGs, table signs, social graphics, and 
   await page.getByRole('spinbutton', { name: 'Tables', exact: true }).fill('3');
   await page.locator('.konvajs-content').click({ position: { x: 400, y: 250 } });
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Next: assign vendors' }).click();
+  await page.getByRole('button', { name: 'Vendors', exact: true }).click();
   await page.getByText('Add or import vendors', { exact: true }).click();
   await page.getByRole('textbox', { name: 'Vendor name' }).fill('River City Cards');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Auto-assign open booths' }).click();
-  await page.getByRole('button', { name: 'Next: case rentals' }).click();
+  await page.getByRole('button', { name: 'Case rentals', exact: true }).click();
   await page.getByRole('spinbutton', { name: 'Cases for River City Cards' }).fill('3');
   await expect(page.getByText('3 cases reserved')).toBeVisible();
-  await page.getByRole('button', { name: 'Next: print & share' }).click();
+  await page.getByRole('button', { name: 'Print & share', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Print & share' });
   const choice = dialog.getByRole('combobox', { name: 'What to print or share' });
   const { readFile } = await import('node:fs/promises');

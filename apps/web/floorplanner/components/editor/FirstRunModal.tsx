@@ -8,12 +8,12 @@ interface Props {
 }
 
 const STEPS = [
-  { title: 'Shape the room', detail: 'Open Space, set the room size, then add doors and zones.' },
-  { title: 'Set your defaults', detail: 'Open Setup to choose grid spacing, wall setback, and default table size.' },
-  { title: 'Place tables', detail: 'Open Tables and choose Table or Row. Select anything on the canvas to edit it.' },
-  { title: 'Add vendors', detail: 'Open Vendors after table labels are in place, then assign booths from the roster.' },
-  { title: 'Reserve cases', detail: 'Open Cases to set rental quantities and print your case checklist.' },
-  { title: 'Save, print & share', detail: 'Save your show, then open Print & share for separate floor and vendor JPEGs, table flyers, and social images.' },
+  { title: 'Set up the venue', detail: 'Use Venue to set room dimensions, doors, and table defaults.' },
+  { title: 'Build the layout', detail: 'Choose Add table or Add row, then click the floor. Turn on Repeat to place more.' },
+  { title: 'Edit and number', detail: 'Select tables, then choose Edit or Numbering under Tables.' },
+  { title: 'Assign vendors', detail: 'Use Vendors to import your list, assign tables, and reserve cases.' },
+  { title: 'Check the layout', detail: 'Open Review to check spacing and find open tables.' },
+  { title: 'Save and print', detail: 'Save your show and use Print & share for maps, lists, and signs.' },
 ]
 
 export default function FirstRunModal({ onStart, onOpenHelp }: Props) {
@@ -21,7 +21,7 @@ export default function FirstRunModal({ onStart, onOpenHelp }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 px-4">
-      <div className="w-full max-w-2xl rounded-3xl border border-slate-200 bg-white shadow-2xl">
+      <div role="dialog" aria-modal="true" aria-label="Start Here" className="max-h-[94dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-200 bg-white shadow-2xl">
         <div className="border-b border-slate-200 px-6 py-5">
           <h2 className="text-2xl font-semibold text-slate-900">Start Here</h2>
           <p className="mt-2 text-sm text-slate-500">
