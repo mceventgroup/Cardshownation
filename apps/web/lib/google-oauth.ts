@@ -110,6 +110,7 @@ export function verifyGoogleOAuthState(cookieValue: string | undefined, secret: 
       return null;
     }
 
+    payload.from = sanitizeLocalRedirectTarget(payload.from, "/account");
     return payload as GoogleOAuthState;
   } catch {
     return null;

@@ -18,7 +18,7 @@ export function normalizeExternalUrl(value: string | null | undefined) {
 
   try {
     const url = new URL(candidate);
-    if (!ALLOWED_EXTERNAL_PROTOCOLS.has(url.protocol)) {
+    if (!ALLOWED_EXTERNAL_PROTOCOLS.has(url.protocol) || url.username || url.password) {
       return null;
     }
 
@@ -34,13 +34,23 @@ export function sanitizeLocalRedirectTarget(value: unknown, fallback = "/admin")
   }
 
   const trimmed = value.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\")) {
     return fallback;
   }
 
-  if (trimmed.startsWith("/admin/login")) {
+  // Validate the browser's normalized path before passing it to a redirect.
+  if (Array.from(trimmed).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) {
     return fallback;
   }
-
-  return trimmed;
+  const base = "https://local.invalid";
+  try {
+    const url = new URL(trimmed, base);
+    if (url.origin !== base || url.pathname.startsWith("//") ||
+        url.pathname.startsWith("/admin/login") || /%2f|%5c/i.test(url.pathname)) {
+      return fallback;
+    }
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return fallback;
+  }
 }
