@@ -17,6 +17,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import StatusBar from './StatusBar'
 import 'konva/lib/Stage'
 import 'konva/lib/Layer'
 import 'konva/lib/Group'
@@ -123,8 +124,6 @@ export default function KonvaCanvas() {
   const assignmentMap   = useEditorStore(selectAssignmentMap)
   const activeVendorId  = useEditorStore(selectActiveVendorId)
   const hoveredVendorId = useEditorStore(selectHoveredVendorId)
-  const setActiveVendor = useEditorStore(s => s.setActiveVendor)
-  const setHoveredVendor = useEditorStore(s => s.setHoveredVendor)
   const vendorAssignments = useEditorStore(selectVendorAssignments)
   const vendorsRecord     = useEditorStore(selectVendors)
   const room              = useEditorStore(selectRoom)
@@ -144,6 +143,11 @@ export default function KonvaCanvas() {
 
   // Store actions
   const dispatch      = useEditorStore(s => s.dispatch)
+  const finishPlacement = useEditorStore(s => s.finishPlacement)
+  const repeatPlacement = useEditorStore(s => s.repeatPlacement)
+  const workspaceTab = useEditorStore(s => s.workspaceTab)
+  const generation = useEditorStore(s => s.documentGeneration)
+  const followFit = useRef(false)
   const setSelected   = useEditorStore(s => s.setSelected)
   const toggleSelected = useEditorStore(s => s.toggleSelected)
   const clearSelected = useEditorStore(s => s.clearSelected)
@@ -155,10 +159,29 @@ export default function KonvaCanvas() {
     measurementStart.current = null
     setMeasurementPreview(null)
     setPlacementError(null)
-  }, [activeTool])
+    setAssignmentHint(null)
+    setContextMenu(null)
+    setEditingTableId(null)
+    setEditingPos(null)
+    segmentDragRef.current = null
+    segmentDraftPosRef.current = null
+    setSegmentDraftPos(null)
+    roomDragRef.current = null
+    roomDraftOffsetRef.current = null
+    setRoomDraftOffset(null)
+    freehandPointsRef.current = null
+    setFreehandPoints(null)
+    roomDrawRef.current = null
+    updateRoomDrawPreview(null)
+    dragStateRef.current = null
+    setDraftPositions({})
+    updateSelectionState(null)
+    isPanningRef.current = false
+    panStartRef.current = null
+  }, [activeTool, workspaceTab, generation, showMode])
 
   // Stage size — tracks container element dimensions
-  const [stageSize, setStageSize] = useState({ width: 1200, height: 800 })
+  const [stageSize, setStageSize] = useState({ width: 1, height: 1 })
 
   // Zoom/pan state stored locally (not in Zustand) since it's pure view state
   const [stageScale, setStageScaleLocal] = useState(1)
@@ -171,7 +194,7 @@ export default function KonvaCanvas() {
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; tableId: string } | null>(null)
   const [hoveredTableId, setHoveredTableId] = useState<string | null>(null)
-  const panLocked = activeTool === 'hand'
+  const panLocked = showMode || activeTool === 'hand'
   const setActiveTool = useEditorStore(s => s.setActiveTool)
   const [recentlyAssignedTableIds, setRecentlyAssignedTableIds] = useState<Set<string>>(new Set())
   const [assignmentHint, setAssignmentHint] = useState<string | null>(null)
@@ -292,10 +315,8 @@ export default function KonvaCanvas() {
     const container = containerRef.current
     if (!container) return
     const observer = new ResizeObserver(([entry]) => {
-      setStageSize({
-        width:  entry.contentRect.width,
-        height: entry.contentRect.height,
-      })
+      const { width, height } = entry.contentRect
+      if (width > 0 && height > 0) setStageSize({ width, height })
     })
     observer.observe(container)
     return () => observer.disconnect()
@@ -314,7 +335,7 @@ export default function KonvaCanvas() {
     function onKeyDown(e: KeyboardEvent) {
       if (e.code === 'Space' && !e.repeat) {
         const target = e.target as HTMLElement
-        if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return
+        if (target.closest('input, textarea, select, button:focus-visible, [contenteditable="true"]')) return
         e.preventDefault()
         spaceHeldRef.current = true
       }
@@ -406,9 +427,6 @@ export default function KonvaCanvas() {
       nodeRefs.current.delete(id)
     }
   }, [])
-
-  // ── Row config callback (given to RowBuilderPanel) ────────────────────────
-
 
   // ── Place row helper ──────────────────────────────────────────────────────
 
@@ -525,13 +543,13 @@ export default function KonvaCanvas() {
       }
     }
     if (!rowFitsSetback(built.tables)) {
-      setPlacementError('This full row will not fit here with the wall setback. Move it to a larger area, reduce the count or spacing, or adjust the setback in Setup.')
+      setPlacementError('This full row will not fit here with the wall setback. Move it to a larger area, reduce the count or spacing, or change the setback in Venue → Settings.')
       return
     }
     setPlacementError(null)
 
     dispatch({ type: 'PLACE_ROW', row: built.row, tables: built.tables, timestamp: Date.now() })
-    setSelected(built.tables.map(t => t.id))
+    finishPlacement(built.tables.map(t => t.id))
     const bounds = geometry.unionBounds(built.tables.map(table => geometry.getBounds(table).bounds))
     const current = useEditorStore.getState()
     const viewport = containerRef.current?.getBoundingClientRect()
@@ -540,7 +558,7 @@ export default function KonvaCanvas() {
       setStageScaleLocal(scale)
       setStagePosLocal({ x: (viewport.width - bounds.width * scale) / 2 - bounds.x * scale, y: (viewport.height - bounds.height * scale) / 2 - bounds.y * scale })
     }
-  }, [activeRoomId, settings, tables, dispatch, setSelected, setActiveRoomId])
+  }, [activeRoomId, settings, tables, dispatch, finishPlacement, setActiveRoomId])
 
   // ── Place table helper ─────────────────────────────────────────────────────
   // Defined before handleMouseDown so it can be listed in its dep array.
@@ -591,7 +609,7 @@ export default function KonvaCanvas() {
         width:           w,
         height:          h,
         rotation:        0,
-        shape:           settings.defaultTableShape,
+        shape:           cfg?.shape ?? settings.defaultTableShape,
         label:           nextLabel,
         labelOverridden: false,
         rowId:           null,
@@ -601,8 +619,9 @@ export default function KonvaCanvas() {
       },
       timestamp: Date.now(),
     })
-    setSelected([id])
-  }, [activeRoomId, settings, tables, dispatch, setSelected, setActiveRoomId])
+    setPlacementError(null)
+    finishPlacement([id])
+  }, [activeRoomId, settings, tables, dispatch, finishPlacement, setActiveRoomId])
 
   // ── Door placement helpers ─────────────────────────────────────────────────
 
@@ -745,6 +764,7 @@ export default function KonvaCanvas() {
     const stage = stageRef.current
     if (!stage) return
 
+    followFit.current = false
     const oldScale = stageScale
     const pointer  = stage.getPointerPosition()
     if (!pointer) return
@@ -786,6 +806,7 @@ export default function KonvaCanvas() {
   }, [settings.canvasHeight, settings.canvasWidth, stageSize.height, stageSize.width])
 
   const setViewPosition = useCallback((nextPos: Point) => {
+    followFit.current = false
     const clamped = clampStagePosition(nextPos, stageScale)
     setStagePosLocal(clamped)
     setStageTransform(stageScale, clamped)
@@ -861,15 +882,12 @@ export default function KonvaCanvas() {
       return
     }
 
-    if (activeTool === 'place-table') {
-      if (!isTable) {
+    if (activeTool === 'place-table' || activeTool === 'place-row') {
+      if (isTable) {
+        setPlacementError('That table is already here. Choose an empty spot on the floor.')
+      } else if (activeTool === 'place-table') {
         placeTableAt(canvasPos)
-      }
-      return
-    }
-
-    if (activeTool === 'place-row') {
-      if (!isTable) {
+      } else {
         placeRowAt(canvasPos)
       }
       return
@@ -958,7 +976,7 @@ export default function KonvaCanvas() {
       return
     }
 
-    if (!activeVendorRef.current && isTable && tableId && !assignmentMap.has(tableId)) {
+    if (useEditorStore.getState().workspaceTab === 'vendors' && !activeVendorRef.current && isTable && tableId && !assignmentMap.has(tableId)) {
       setAssignmentHint('Select a vendor from the roster, then click any open table to assign.')
       window.setTimeout(() => setAssignmentHint(current =>
         current === 'Select a vendor from the roster, then click any open table to assign.' ? null : current,
@@ -1111,6 +1129,7 @@ export default function KonvaCanvas() {
         x: panStartRef.current.stagePos.x + dx,
         y: panStartRef.current.stagePos.y + dy,
       }
+      followFit.current = false
       setStagePosLocal(newPos)
       setStageTransform(stageScale, newPos)
       return
@@ -1543,7 +1562,7 @@ export default function KonvaCanvas() {
     if (!table) return
 
     const stage = stageRef.current
-    if (!stage) return
+    if (!stage || useEditorStore.getState().showMode || useEditorStore.getState().activeTool !== 'select') return
 
     // Calculate screen position of the table
     const screenX = table.x * stageScale + stagePos.x
@@ -1699,6 +1718,7 @@ export default function KonvaCanvas() {
   }, [hoveredTable, stagePos.x, stagePos.y, stageScale, stageSize.height, stageSize.width])
 
   const zoomBy = useCallback((factor: number) => {
+    followFit.current = false
     const nextScale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, stageScale * factor))
     setStagePosLocal({
       x: stageSize.width / 2 - (stageSize.width / 2 - stagePos.x) * nextScale / stageScale,
@@ -1708,6 +1728,7 @@ export default function KonvaCanvas() {
   }, [stageScale, stagePos, stageSize])
 
   const resetView = useCallback(() => {
+    followFit.current = true
     const items = Object.values(tables).map(table => geometry.getBounds(table).bounds)
     const roomBounds = room ? computeRoomBounds(room) : null
     if (roomBounds) items.push(roomBounds)
@@ -1715,7 +1736,7 @@ export default function KonvaCanvas() {
     const bounds = items.length ? geometry.unionBounds(items) : null
     const width = bounds?.width || settings.canvasWidth
     const height = bounds?.height || settings.canvasHeight
-    const scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min(Math.max(1, stageSize.width - 80) / width, Math.max(1, stageSize.height - 120) / height)))
+    const scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min(Math.max(1, stageSize.width - 48) / width, Math.max(1, stageSize.height - 48) / height)))
     setStageScaleLocal(scale)
     setStagePosLocal({ x: (stageSize.width - width * scale) / 2 - (bounds?.x ?? 0) * scale, y: (stageSize.height - height * scale) / 2 - (bounds?.y ?? 0) * scale })
   }, [room, tables, measurements, settings.canvasWidth, settings.canvasHeight, stageSize])
@@ -1724,7 +1745,7 @@ export default function KonvaCanvas() {
     function onKey(e: KeyboardEvent) {
       const target = e.target as HTMLElement
       if (target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || e.ctrlKey || e.metaKey || e.altKey) return
-      if (e.key === 'Escape') { setActiveVendor(null); setHoveredVendor(null) }
+      if (e.defaultPrevented || useEditorStore.getState().showMode || document.querySelector('dialog[open], [aria-modal="true"], [role="menu"]')) return
       if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomBy(ZOOM_STEP) }
       if (e.key === '-') { e.preventDefault(); zoomBy(1 / ZOOM_STEP) }
       if (e.key === '0') { e.preventDefault(); resetView() }
@@ -1732,15 +1753,26 @@ export default function KonvaCanvas() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [zoomBy, resetView, setActiveVendor, setHoveredVendor, setActiveTool, panLocked])
+  }, [zoomBy, resetView, setActiveTool, panLocked])
 
   const hasHydrated = useEditorStore(s => s.hasHydratedFromStorage)
-  const fittedOnOpen = useRef(false)
+  // Refit on document changes and resizes, never on every edit or after a manual pan/zoom.
+  const previousView = useRef<{ generation: number; width: number; height: number } | null>(null)
   useEffect(() => {
-    if (fittedOnOpen.current || !hasHydrated || stageSize.width <= 0 || stageSize.height <= 0) return
-    fittedOnOpen.current = true
-    if (room || Object.keys(tables).length || Object.keys(measurements).length) resetView()
-  }, [hasHydrated, stageSize, room, tables, measurements, resetView])
+    if (!hasHydrated || stageSize.width <= 1 || stageSize.height <= 1) return
+    const previous = previousView.current
+    previousView.current = { generation, ...stageSize }
+    if (!previous || previous.generation !== generation) {
+      if (room || Object.keys(tables).length || Object.keys(measurements).length) resetView()
+      else {
+        followFit.current = false
+        setStageScaleLocal(1)
+        setStagePosLocal({ x: 0, y: 0 })
+      }
+    } else if (previous.width !== stageSize.width || previous.height !== stageSize.height) {
+      if (followFit.current) resetView()
+    }
+  }, [hasHydrated, generation, stageSize, room, tables, measurements, resetView])
 
   const miniMap = useMemo(() => {
     const canvasWidth = settings.canvasWidth
@@ -1793,10 +1825,24 @@ export default function KonvaCanvas() {
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
+  const hint = placementError ?? assignmentHint ?? (
+    activeTool === 'measure' ? (measurementPreview ? 'Choose the endpoint. Hold Shift for a straight line.' : 'Choose the start of your measurement.')
+    : activeVendorId ? 'Click a table to assign this vendor. Esc to finish.'
+    : panLocked ? 'Drag to pan. Choose Select to move tables.'
+    : activeTool === 'place-table' || activeTool === 'place-row'
+      ? (activeTool === 'place-table' ? 'Click the floor to add a table.' : 'Click the floor to place your row.') +
+        (repeatPlacement ? ' Repeat is on. Esc to finish.' : ' Esc to cancel.')
+    : activeTool === 'place-door' ? 'Click a wall to add an opening. Esc to finish.'
+    : activeTool === 'split-room' ? 'Drag across the room to divide it. Esc to finish.'
+    : activeTool !== 'select' ? 'Draw on the floor. Esc to return to Select.'
+    : null
+  )
+
   return (
+    <>
     <div
       ref={containerRef}
-      className={`w-full h-full ${cursorClass}`}
+      className={`relative min-h-0 w-full flex-1 touch-none overflow-hidden ${cursorClass}`}
       style={{ background: 'linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%)' }}
       onContextMenu={e => e.preventDefault()}
       onAuxClick={e => e.preventDefault()}
@@ -1812,9 +1858,10 @@ export default function KonvaCanvas() {
         x={stagePos.x}
         y={stagePos.y}
         onWheel={handleWheel}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
+        onPointerDown={handleMouseDown}
+        onPointerMove={handleMouseMove}
+        onPointerUp={handleMouseUp}
+        onPointerCancel={handleMouseUp}
         onDblClick={handleStageDblClick}
       >
         {/* Grid — static, no events */}
@@ -1885,7 +1932,7 @@ export default function KonvaCanvas() {
               <TableNode
                 key={table.id}
                 table={table}
-                isSelected={selectedIds.has(table.id)}
+                isSelected={!showMode && selectedIds.has(table.id)}
                 isPremium={table.premium}
                 isDuplicate={duplicateIds.has(table.id)}
                 warningSeverity={warningSeverity}
@@ -1908,17 +1955,19 @@ export default function KonvaCanvas() {
               />
             )
           })}
-          <TransformerControl
-            selectedIds={selectedIds}
-            nodeRefs={nodeRefs}
-            tables={tables}
-            dispatch={dispatch}
-          />
+          {!showMode && activeTool === 'select' && !activeVendorId && (
+            <TransformerControl
+              selectedIds={selectedIds}
+              nodeRefs={nodeRefs}
+              tables={tables}
+              dispatch={dispatch}
+            />
+          )}
         </Layer>
 
         {/* Interactive door layer */}
         {displayDoorList.length > 0 && (
-          <Layer>
+          <Layer listening={!showMode && activeTool === 'select' && !activeVendorId}>
             {displayDoorList.map(door => {
               const edge = findBoundaryEdgeForDoor(door, displayRoomBoundaryEdges)
               if (!edge) return null
@@ -2049,19 +2098,12 @@ export default function KonvaCanvas() {
 
       {!showMode && (
         <>
-          <div role="toolbar" aria-label="Canvas navigation" className="absolute bottom-4 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-1 rounded-2xl border border-slate-200 bg-white/95 p-1.5 shadow-lg">
-            <button aria-pressed={activeTool === 'select'} onClick={() => setActiveTool('select')} className="rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 aria-pressed:bg-blue-600 aria-pressed:text-white">Select</button>
-            <button aria-pressed={panLocked} onClick={() => setActiveTool('hand')} className="rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 aria-pressed:bg-blue-600 aria-pressed:text-white">Hand</button>
-            <button aria-label="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)} className="h-9 w-9 shrink-0 rounded-xl text-lg text-slate-700 hover:bg-slate-100">−</button>
-            <span data-testid="canvas-zoom" className="min-w-10 text-center text-xs tabular-nums text-slate-600">{Math.round(stageScale * 100)}%</span>
-            <button aria-label="Zoom in" onClick={() => zoomBy(ZOOM_STEP)} className="h-9 w-9 shrink-0 rounded-xl text-lg text-slate-700 hover:bg-slate-100">+</button>
-            <button onClick={resetView} title="Fit room to screen (0)" className="whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100">Fit room</button>
-            <button aria-pressed={gridVisible} onClick={() => setGridVisible(!gridVisible)} className="hidden rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 aria-pressed:bg-slate-100 sm:block">Grid</button>
-          </div>
-          <div className="pointer-events-none absolute left-3 top-3 z-10 max-w-[min(360px,calc(100%-24px))] rounded-xl border border-slate-200 bg-white/95 px-3 py-2 text-xs text-slate-700 shadow-sm" role="status">
-            {placementError ?? assignmentHint ?? (activeTool === 'measure' ? (measurementPreview ? 'Click the endpoint to save this distance. Shift for a straight line.' : 'Click a wall, table edge, or point to start a measurement.') : activeVendorId ? 'Click a table to assign the selected vendor. Esc to finish.' : panLocked ? 'Drag anywhere to move around. Choose Select to move tables.' : activeTool === 'place-table' ? 'Click the floor to add a table. Esc when finished.' : activeTool === 'place-row' ? 'Click the floor to place your row. Esc when finished.' : activeTool === 'select' ? 'Drag tables to move them. Drag empty space to select a group.' : 'Use the options on the left. Esc to return to Select.')}
-          </div>
-          <details className="absolute right-4 top-4 z-20 hidden lg:block rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-lg backdrop-blur-sm">
+          {hint && (
+            <div className={`pointer-events-none absolute left-2 top-2 z-10 max-w-[min(390px,calc(100%-16px))] rounded-lg border bg-white/95 px-3 py-2 text-xs shadow-sm ${placementError ? 'border-amber-300 text-amber-900' : 'border-slate-200 text-slate-700'}`} role="status">
+              {hint}
+            </div>
+          )}
+          <details className="absolute right-2 top-2 z-20 hidden lg:block rounded-lg border border-slate-200 bg-white/95 p-2 shadow-sm backdrop-blur-sm">
             <summary className="cursor-pointer text-xs font-semibold text-slate-500">Mini map</summary>
             <div
               className="relative mt-2 overflow-hidden rounded-xl bg-slate-100 cursor-pointer"
@@ -2217,6 +2259,18 @@ export default function KonvaCanvas() {
         )
       })()}
     </div>
+    {!showMode && (
+      <StatusBar>
+        <div role="group" aria-label="Map view" className="ml-auto flex items-center gap-1">
+          <button aria-label="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)} className="h-8 w-8 rounded-lg text-lg hover:bg-slate-100">−</button>
+          <span data-testid="canvas-zoom" className="min-w-10 text-center">{Math.round(stageScale * 100)}%</span>
+          <button aria-label="Zoom in" onClick={() => zoomBy(ZOOM_STEP)} className="h-8 w-8 rounded-lg text-lg hover:bg-slate-100">+</button>
+          <button onClick={resetView} title="Fit room to screen (0)" className="h-8 whitespace-nowrap rounded-lg border border-slate-200 px-2 font-semibold hover:bg-slate-100">Fit room</button>
+          <button aria-pressed={gridVisible} onClick={() => setGridVisible(!gridVisible)} className="h-8 rounded-lg px-2 font-semibold aria-pressed:bg-slate-100">Grid</button>
+        </div>
+      </StatusBar>
+    )}
+    </>
   )
 }
 

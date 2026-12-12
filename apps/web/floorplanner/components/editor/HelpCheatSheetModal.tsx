@@ -10,10 +10,10 @@ const SECTIONS = [
   {
     title: 'Quick Start',
     items: [
-      'Use `Place Table` to drop single tables and `Place Row` to lay out repeated runs fast.',
+      'Select `Add table` (T) or `Add row` (R), then click the floor. Use Repeat to keep placing. Press Esc when finished.',
       'Use `Ctrl+A` to select every table in the layout.',
-      'With 2 or more tables selected, use the bulk edit panel in the left sidebar to change dimensions.',
-      'Use `Print` when you want a clean event-floor view without editing controls.',
+      'Select tables and use `Edit` in the Tables toolbar to change dimensions.',
+      'Choose `Print & share` to export the map or `Review` (W) to check the layout.',
     ],
   },
   {
@@ -41,9 +41,9 @@ const SECTIONS = [
       'Use `Circle Room` or press `C` when the venue has round or oval rooms.',
       'You can also draw room rectangles repeatedly on the canvas to create multiple disconnected spaces.',
       'After the room layout is in place, use `Doors` to place openings on actual wall edges.',
-      'Wall setback is in `Settings -> Spacing`.',
+      'Wall setback is in `Venue → Settings → Spacing`.',
       'Turn on `Show Wall Setback` to see the setback band on the gray background outside the room.',
-      'Grid size is also in `Settings -> Spacing` and affects snapping.',
+      'Grid size is also in `Venue → Settings → Spacing` and affects snapping.',
     ],
   },
   {
@@ -52,7 +52,7 @@ const SECTIONS = [
       'Choose `Hand` to drag the view, or hold `Space + Drag`. Choose `Select` to move tables.',
       'Use `+` and `-` to zoom. `Fit room` (0) brings the room back into view.',
       'Use the mini-map in the top right to understand where you are in large layouts.',
-      'Use the `Measure` tool to click two points and read the distance.',
+      'Use `Measure` (M) to click two points and read the distance.',
     ],
   },
 ]

@@ -15,7 +15,7 @@ export default function FloorplannerTestWorkspacePage() {
   }
 
   return (
-    <div className="h-screen min-h-[640px]">
+    <div className="h-dvh overflow-hidden">
       <FloorplanEditorPage
         cloudBasePath="/api/floorplanner"
         showLabel="Fixture Floor Planner"

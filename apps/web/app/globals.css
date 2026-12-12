@@ -148,3 +148,23 @@
     background-color: transparent;
   }
 }
+
+/* Keep the cookie preference control accessible below full-screen maps. */
+body:has(.fp-theme-root) > button[aria-controls="cookie-preferences-dialog"] {
+  position: static;
+  margin: 0.75rem;
+}
+
+.fp-theme-dark .fp-options {
+  background: #172b48;
+  color: #e2e8f0;
+}
+
+.fp-theme-dark .fp-options .text-blue-800 {
+  color: #bfdbfe;
+}
+
+.fp-theme-dark [aria-label="Canvas navigation"] button:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: #1d4ed8 !important;
+  color: white !important;
+}

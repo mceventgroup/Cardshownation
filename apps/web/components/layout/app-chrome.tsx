@@ -7,6 +7,8 @@ function isWorkspacePath(pathname: string) {
   return (
     pathname.startsWith("/moderator") ||
     pathname === "/floorplanner/workspace" ||
+    pathname === "/floorplanner/test-workspace" ||
+    /^\/(admin|promoter)\/shows\/[^/]+\/floorplan$/.test(pathname) ||
     (pathname !== "/floorplanner" && pathname.endsWith("/floorplanner"))
   );
 }

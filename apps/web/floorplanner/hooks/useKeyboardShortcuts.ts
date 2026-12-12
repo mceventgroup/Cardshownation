@@ -50,13 +50,10 @@ export function useKeyboardShortcuts() {
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      // Ignore shortcuts when typing in an input, textarea, or contenteditable
       const target = e.target as HTMLElement
-      if (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable
-      ) return
+      if (e.defaultPrevented || e.altKey || useEditorStore.getState().showMode) return
+      if (target.closest('[role="dialog"]') || document.querySelector('dialog[open], [aria-modal="true"], [role="menu"]')) return
+      if (target.closest('input, textarea, select, [contenteditable="true"]') && e.key !== 'Escape') return
 
       const ctrl = e.ctrlKey || e.metaKey
 
@@ -201,9 +198,10 @@ export function useKeyboardShortcuts() {
         return
       }
 
-      if ((e.key === 's' && !ctrl) || e.key === 'Escape') {
+      if (ctrl && e.key !== 'a') return
+      if (e.key === 's' || e.key === 'Escape') {
         setActiveTool('select')
-        useEditorStore.getState().setDoorPlacementConfig(null)
+        if (e.key === 'Escape') useEditorStore.getState().setWorkspacePanel(null)
         return
       }
 
@@ -243,12 +241,12 @@ export function useKeyboardShortcuts() {
       }
 
       if (e.key === 'v' && !ctrl) {
-        useEditorStore.getState().togglePanelCollapsed('vendors')
+        useEditorStore.getState().setWorkspaceTab('vendors')
         return
       }
 
       if (e.key === 'w') {
-        useEditorStore.getState().togglePanelCollapsed('warnings')
+        useEditorStore.getState().setWorkspaceTab('review')
         return
       }
 
