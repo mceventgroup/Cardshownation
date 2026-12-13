@@ -42,6 +42,7 @@ export default function VendorQuickAdd() {
     ))
 
     if (existing) {
+      if (existing.locked || existing.premiumTables) return setError('Use Show desk to review this locked or mixed booking.')
       if (existing.premium !== premium) {
         setError('This vendor has a different tier. Check the existing booking before adding tables.')
         return

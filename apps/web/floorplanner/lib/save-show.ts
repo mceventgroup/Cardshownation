@@ -1,5 +1,6 @@
 import { useEditorStore } from '../store/index'
 import { extractDocumentSlice, saveToLocalStorage } from './persistence'
+import { sharedDevice } from './desk-storage'
 import { getCloudSession, saveCloudLayout } from './cloud-layouts'
 
 let pendingSave: { generation: number; promise: Promise<string> } | null = null
@@ -15,7 +16,7 @@ export function saveCurrentShow(toAccount = false): Promise<string> {
     const generation = state.documentGeneration
     if (!toAccount && !cloudId) {
       state.saveCurrentLayout()
-      return 'Saved on this device'
+      return sharedDevice() ? 'Temporary copy only. Save to account before closing.' : 'Saved on this device'
     }
     if (!cloudId) {
       const session = await getCloudSession()

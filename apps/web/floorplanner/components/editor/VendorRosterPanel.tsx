@@ -21,6 +21,7 @@ import { DRAFT_LAYOUT_ID } from '@floorplanner/lib/defaults'
 
 export type VendorFilter = 'all' | 'open' | 'partial' | 'complete' | 'premium'
 type VendorSortKey =
+  | 'registered'
   | 'company'
   | 'email'
   | 'category'
@@ -35,7 +36,7 @@ type VendorSortKey =
   | 'tableSize'
   | 'inventory'
 type SortDirection = 'asc' | 'desc'
-type ColumnKey = 'select' | VendorSortKey | 'delete'
+type ColumnKey = 'select' | Exclude<VendorSortKey, 'registered'> | 'delete'
 
 interface VendorSummary {
   key: string
@@ -205,6 +206,8 @@ function compareSummaries(a: VendorSummary, b: VendorSummary, sortKey: VendorSor
 
   let result = 0
   switch (sortKey) {
+    case 'registered':
+      return ((a.vendor?.registeredAt ?? Number.MAX_SAFE_INTEGER) - (b.vendor?.registeredAt ?? Number.MAX_SAFE_INTEGER)) * multiplier
     case 'company':
       result = a.company.localeCompare(b.company, undefined, { sensitivity: 'base' })
       break
@@ -297,7 +300,7 @@ export function useVendorGridData(
           [bucket.vendor?.tableSize?.trim() ?? ''].filter(Boolean),
         ),
         inventory: bucket.vendor?.inventory?.trim() ?? '',
-        isPremium: bucket.vendor?.premium ?? false,
+        isPremium: !!(bucket.vendor?.premium || bucket.vendor?.premiumTables),
       } satisfies VendorSummary
     })
   }, [assignments, tables, vendors])
@@ -502,7 +505,7 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
       setAssignmentMessage('No matching block of open tables. Check premium status and adjacent space in each room.')
       return
     }
-    if (!window.confirm(`Assign ${result.assignments.length} open table${result.assignments.length === 1 ? '' : 's'} by tier and adjacent space? ${result.unassignedVendors.length} bookings will still need placement. You can undo this in one step.`)) return
+    if (!window.confirm(`Assign ${result.assignments.length} open table${result.assignments.length === 1 ? '' : 's'} in registration order by tier and adjacent space? Undated bookings follow in roster order. ${result.unassignedVendors.length} bookings will still need placement. You can undo this in one step.`)) return
 
     const createdAssignments = result.assignments.map(item => {
       const vendor = vendors[item.vendorId]
@@ -860,6 +863,8 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
                         <input
                           type="checkbox"
                           checked={summary.isPremium}
+                          disabled={!!summary.vendor.locked || !!summary.vendor.premiumTables}
+                          title={summary.vendor.locked || summary.vendor.premiumTables ? 'Manage this booking in Show desk' : 'Premium booking'}
                           onChange={e => handleVendorFlagChange(summary.vendor!.id, e.target.checked)}
                           onClick={e => e.stopPropagation()}
                           className="h-4 w-4 rounded border-slate-300"
@@ -951,8 +956,8 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
         </div>
         <label className="flex items-center gap-2 text-xs text-slate-600">Sort
           <select aria-label="Sort vendors" value={`${sortKey}:${sortDirection}`} onChange={e => { const [key, direction] = e.target.value.split(':'); setSortKey(key as VendorSortKey); setSortDirection(direction as SortDirection) }} className={`min-w-0 flex-1 rounded-lg px-2 py-1.5 ${fieldClassName}`}>
-            <option value="company:asc">Name A–Z</option><option value="company:desc">Name Z–A</option><option value="open:desc">Most tables open</option><option value="need:desc">Largest booking</option><option value="assigned:desc">Most tables assigned</option>
-            {!['company:asc', 'company:desc', 'open:desc', 'need:desc', 'assigned:desc'].includes(`${sortKey}:${sortDirection}`) && <option value={`${sortKey}:${sortDirection}`}>{COLUMN_DEFS.find(column => column.key === sortKey)?.label} {sortDirection === 'asc' ? '↑' : '↓'}</option>}
+            <option value="registered:asc">Registration order</option><option value="company:asc">Name A–Z</option><option value="company:desc">Name Z–A</option><option value="open:desc">Most tables open</option><option value="need:desc">Largest booking</option><option value="assigned:desc">Most tables assigned</option>
+            {!['registered:asc', 'company:asc', 'company:desc', 'open:desc', 'need:desc', 'assigned:desc'].includes(`${sortKey}:${sortDirection}`) && <option value={`${sortKey}:${sortDirection}`}>{COLUMN_DEFS.find(column => column.key === sortKey)?.label} {sortDirection === 'asc' ? '↑' : '↓'}</option>}
           </select>
         </label>
         <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={premiumOnly || filter === 'premium'} onChange={e => { setPremiumOnly(e.target.checked); if (filter === 'premium') onFilterChange('all') }} />Premium only</label>
@@ -963,7 +968,7 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
           <button key={summary.key} disabled={!summary.vendor} onClick={() => { setActiveVendor(summary.vendor!.id)
             if (window.matchMedia('(max-width: 767px)').matches) useEditorStore.getState().setWorkspacePanel(null) }} onMouseEnter={() => summary.vendor && setHoveredVendor(summary.vendor.id)} onMouseLeave={() => setHoveredVendor(null)} aria-pressed={summary.vendor?.id === activeVendorId} className={`block w-full rounded-xl border p-3 text-left ${summary.vendor?.id === activeVendorId ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
             <span className="block break-words text-sm font-medium text-slate-900">{summary.company}</span>
-            <span className="mt-1 block text-xs text-slate-600">{summary.open === 0 ? 'Assigned' : summary.assigned > 0 ? 'Partial' : 'Open'} · {summary.assigned}/{summary.need} assigned · {summary.open} open{summary.isPremium ? ' · Premium' : ''}</span>
+            <span className="mt-1 block text-xs text-slate-600">{summary.vendor?.locked ? 'Locked · ' : ''}{summary.open === 0 ? 'Assigned' : summary.assigned > 0 ? 'Partial' : 'Open'} · {summary.assigned}/{summary.need} assigned · {summary.open} open{summary.vendor?.premiumTables ? ' · '+summary.vendor.premiumTables+' premium' : summary.isPremium ? ' · Premium' : ''}</span>
             {summary.tables.length > 0 && <span className="mt-1 block break-words text-xs text-slate-500">Tables: {compressTableLabels(summary.tables)}</span>}
           </button>
         ))}

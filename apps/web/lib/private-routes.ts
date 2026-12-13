@@ -1,6 +1,8 @@
 const PRIVATE_ROUTE_PREFIXES = [
   "/account",
   "/admin",
+  // Keep shared map and assignment URLs out of optional analytics.
+  "/floor-map",
   "/moderator",
   "/promoter",
 ] as const;

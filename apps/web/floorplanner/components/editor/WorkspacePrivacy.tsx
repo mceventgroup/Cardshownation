@@ -2,7 +2,8 @@
 
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { getCloudSession } from '@floorplanner/lib/cloud-layouts'
+import { sharedDevice, clearTemporaryHistory } from '../../lib/desk-storage'
+import { getCloudSession, CloudRequestError } from '@floorplanner/lib/cloud-layouts'
 
 /** Cover the whole editor (including an open import) while a tab is away.
  * Check the signed-in actor again before revealing an old tab or bfcache entry.
@@ -27,19 +28,33 @@ export default function WorkspacePrivacy() {
       try {
         await getCloudSession(AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]))
         if (!controller.signal.aborted) dialog.close()
-      } catch {
-        if (!controller.signal.aborted) setFailed(true)
+      } catch (error) {
+        if (controller.signal.aborted) return
+        if (sharedDevice() && error instanceof CloudRequestError && error.status===401) {
+          clearTemporaryHistory()
+          window.location.reload()
+          return
+        }
+        setFailed(true)
       }
     }
-    function restore(event: PageTransitionEvent) { if (event.persisted) void verify() }
+    function leave() {
+      cover()
+      if (sharedDevice()) clearTemporaryHistory()
+    }
+    function restore(event: PageTransitionEvent) {
+      if (!event.persisted) return
+      if (sharedDevice()) window.location.reload()
+      else void verify()
+    }
     document.addEventListener('visibilitychange', verify)
-    window.addEventListener('pagehide', cover)
+    window.addEventListener('pagehide', leave)
     window.addEventListener('pageshow', restore)
     void verify()
     return () => {
       check?.abort()
       document.removeEventListener('visibilitychange', verify)
-      window.removeEventListener('pagehide', cover)
+      window.removeEventListener('pagehide', leave)
       window.removeEventListener('pageshow', restore)
     }
   }, [retry])

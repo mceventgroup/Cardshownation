@@ -10,6 +10,7 @@ import type {
   LayoutSettings,
   BackgroundImage,
 } from '@floorplanner/domain/types'
+import { deskStorage } from './desk-storage'
 import { bookingTier } from '../domain/booking-identity'
 import { validateDocumentSlice } from './document-schema'
 import { compareSavedLayouts } from './saved-layout-date'
@@ -141,11 +142,11 @@ export function saveToLocalStorage(slice: DocumentSlice): SaveError | null {
       data: detachBackgroundImagePayloads(slice),
       savedAt: new Date().toISOString(),
     }
-    localStorage.setItem(storageKey, JSON.stringify(payload))
+    deskStorage().setItem(storageKey, JSON.stringify(payload))
 
     const manifest = loadManifest()
     if (manifest.activeLayoutId) {
-      localStorage.setItem(layoutPrefix + manifest.activeLayoutId, JSON.stringify(payload))
+      deskStorage().setItem(layoutPrefix + manifest.activeLayoutId, JSON.stringify(payload))
       const entry = manifest.layouts.find(l => l.id === manifest.activeLayoutId)
       if (entry) {
         entry.name = slice.settings.eventName.trim() || entry.name
@@ -166,7 +167,7 @@ export function saveToLocalStorage(slice: DocumentSlice): SaveError | null {
 export function loadFromLocalStorage(): DocumentSlice | null {
   try {
     const { storageKey } = getStorageKeys()
-    const raw = localStorage.getItem(storageKey)
+    const raw = deskStorage().getItem(storageKey)
     if (!raw) return null
 
     const payload: PersistedPayload = JSON.parse(raw)
@@ -187,7 +188,7 @@ export function loadFromLocalStorage(): DocumentSlice | null {
 export function clearLocalStorage(): void {
   try {
     const { storageKey } = getStorageKeys()
-    localStorage.removeItem(storageKey)
+    deskStorage().removeItem(storageKey)
   } catch {
     // Ignore
   }
@@ -196,7 +197,7 @@ export function clearLocalStorage(): void {
 function loadManifest(): LayoutManifest {
   try {
     const { manifestKey } = getStorageKeys()
-    const raw = localStorage.getItem(manifestKey)
+    const raw = deskStorage().getItem(manifestKey)
     if (raw) return JSON.parse(raw)
   } catch {
     // Ignore malformed manifest
@@ -206,7 +207,7 @@ function loadManifest(): LayoutManifest {
 
 function saveManifest(manifest: LayoutManifest): void {
   const { manifestKey } = getStorageKeys()
-  localStorage.setItem(manifestKey, JSON.stringify(manifest))
+  deskStorage().setItem(manifestKey, JSON.stringify(manifest))
 }
 
 export function listLayouts(): LayoutEntry[] {
@@ -236,14 +237,14 @@ export function recoverLayoutsFromStorage(): number {
   const recoveredLayouts: LayoutEntry[] = []
   const seenIds = new Set<string>()
 
-  for (let i = 0; i < localStorage.length; i += 1) {
-    const key = localStorage.key(i)
+  for (let i = 0; i < deskStorage().length; i += 1) {
+    const key = deskStorage().key(i)
     if (!key || !key.startsWith(layoutPrefix)) continue
 
     const id = key.slice(layoutPrefix.length)
     if (!id || seenIds.has(id)) continue
 
-    const raw = localStorage.getItem(key)
+    const raw = deskStorage().getItem(key)
     if (!raw) continue
 
     try {
@@ -278,12 +279,12 @@ export function recoverLayoutsFromStorage(): number {
   })
 
   if (activeLayoutId) {
-    const raw = localStorage.getItem(layoutPrefix + activeLayoutId)
+    const raw = deskStorage().getItem(layoutPrefix + activeLayoutId)
     if (raw) {
       try {
         const payload = migrate(JSON.parse(raw) as PersistedPayload)
         payload.data = validateDocumentSlice(payload.data)
-        localStorage.setItem(storageKey, JSON.stringify(payload))
+        deskStorage().setItem(storageKey, JSON.stringify(payload))
       } catch {
         // Ignore malformed active payload during recovery.
       }
@@ -307,7 +308,7 @@ export function saveLayoutAs(name: string, slice: DocumentSlice): string {
     savedAt: now,
   }
 
-  localStorage.setItem(layoutPrefix + id, JSON.stringify(payload))
+  deskStorage().setItem(layoutPrefix + id, JSON.stringify(payload))
 
   const manifest = loadManifest()
   manifest.layouts.push({
@@ -320,14 +321,14 @@ export function saveLayoutAs(name: string, slice: DocumentSlice): string {
   manifest.activeLayoutId = id
   saveManifest(manifest)
 
-  localStorage.setItem(storageKey, JSON.stringify(payload))
+  deskStorage().setItem(storageKey, JSON.stringify(payload))
   return id
 }
 
 export function loadLayout(id: string): DocumentSlice | null {
   try {
     const { layoutPrefix, storageKey } = getStorageKeys()
-    const raw = localStorage.getItem(layoutPrefix + id)
+    const raw = deskStorage().getItem(layoutPrefix + id)
     if (!raw) return null
 
     const payload: PersistedPayload = JSON.parse(raw)
@@ -338,7 +339,7 @@ export function loadLayout(id: string): DocumentSlice | null {
     const manifest = loadManifest()
     manifest.activeLayoutId = id
     saveManifest(manifest)
-    localStorage.setItem(storageKey, JSON.stringify(migrated))
+    deskStorage().setItem(storageKey, JSON.stringify(migrated))
     trackLegacyImages(migrated)
     return migrated.data
   } catch {
@@ -358,13 +359,13 @@ export function renameLayout(id: string, newName: string): void {
 export function clearAllLayouts(): Promise<void> {
   const { layoutPrefix, manifestKey, storageKey } = getStorageKeys()
   // Include recoverable device copies missing from a damaged manifest.
-  for (let i = localStorage.length - 1; i >= 0; i--) {
-    const key = localStorage.key(i)
-    if (key?.startsWith(layoutPrefix)) localStorage.removeItem(key)
+  for (let i = deskStorage().length - 1; i >= 0; i--) {
+    const key = deskStorage().key(i)
+    if (key?.startsWith(layoutPrefix)) deskStorage().removeItem(key)
   }
-  localStorage.removeItem(manifestKey)
+  deskStorage().removeItem(manifestKey)
   writeCloudSaveLink(null)
-  localStorage.removeItem(storageKey)
+  deskStorage().removeItem(storageKey)
   return clearAllBackgroundImagesExternally()
 }
 
@@ -381,14 +382,14 @@ export function deleteLayout(id: string): void {
   const wasActive = getActiveLayoutId() === id
   const { layoutPrefix, storageKey } = getStorageKeys()
   try {
-    const raw = localStorage.getItem(layoutPrefix + id)
+    const raw = deskStorage().getItem(layoutPrefix + id)
     if (raw) {
       const payload: PersistedPayload = JSON.parse(raw)
       const imageIds = Object.keys(payload?.data?.backgroundImages ?? {})
       const stillUsed = new Set<string>()
       for (const other of listLayouts().filter(layout => layout.id !== id)) {
         try {
-          const saved = JSON.parse(localStorage.getItem(layoutPrefix + other.id) || '{}')
+          const saved = JSON.parse(deskStorage().getItem(layoutPrefix + other.id) || '{}')
           for (const imageId of Object.keys(saved.data?.backgroundImages ?? {})) stillUsed.add(imageId)
         } catch { /* A damaged save must not block deleting another show. */ }
       }
@@ -398,7 +399,7 @@ export function deleteLayout(id: string): void {
     // Ignore malformed layout payload during asset cleanup.
   }
 
-  localStorage.removeItem(layoutPrefix + id)
+  deskStorage().removeItem(layoutPrefix + id)
   const manifest = loadManifest()
   manifest.layouts = manifest.layouts.filter(l => l.id !== id)
   if (manifest.activeLayoutId === id) {
@@ -408,11 +409,11 @@ export function deleteLayout(id: string): void {
 
   if (!wasActive) return
   if (manifest.activeLayoutId) {
-    const nextLayoutRaw = localStorage.getItem(layoutPrefix + manifest.activeLayoutId)
+    const nextLayoutRaw = deskStorage().getItem(layoutPrefix + manifest.activeLayoutId)
     if (nextLayoutRaw) {
       try {
         const payload = migrate(JSON.parse(nextLayoutRaw) as PersistedPayload)
-        localStorage.setItem(storageKey, JSON.stringify(payload))
+        deskStorage().setItem(storageKey, JSON.stringify(payload))
         return
       } catch {
         // Fall through and clear stale active storage.
@@ -420,7 +421,7 @@ export function deleteLayout(id: string): void {
     }
   }
 
-  localStorage.removeItem(storageKey)
+  deskStorage().removeItem(storageKey)
 }
 
 export function migrateToMultiLayout(legacySlice?: DocumentSlice | null): void {
@@ -534,7 +535,7 @@ function migrate(payload: PersistedPayload): PersistedPayload {
 export interface CloudSaveLink { id: string; name: string; revision: number | null; hash: string | null }
 export function readCloudSaveLink(): CloudSaveLink | null {
   try {
-    const raw = localStorage.getItem(getStorageKeys().storageKey + ':account')
+    const raw = deskStorage().getItem(getStorageKeys().storageKey + ':account')
     if (!raw) return null
     const value = JSON.parse(raw)
     return typeof value.id === 'string' && typeof value.name === 'string' ? value : null
@@ -543,7 +544,7 @@ export function readCloudSaveLink(): CloudSaveLink | null {
 export function writeCloudSaveLink(link: CloudSaveLink | null): void {
   try {
     const key = getStorageKeys().storageKey + ':account'
-    if (link) localStorage.setItem(key, JSON.stringify(link))
-    else localStorage.removeItem(key)
+    if (link) deskStorage().setItem(key, JSON.stringify(link))
+    else deskStorage().removeItem(key)
   } catch { /* Device storage may be disabled; account saving still works. */ }
 }

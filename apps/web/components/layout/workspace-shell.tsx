@@ -16,7 +16,7 @@ type WorkspaceShellProps = {
 };
 
 function isFloorplannerRoute(pathname: string) {
-  return pathname === "/floorplanner" || pathname.endsWith("/floorplanner");
+  return pathname.endsWith("/floorplanner") || /^\/admin\/shows\/[^/]+\/floorplan$/.test(pathname);
 }
 
 export function WorkspaceShell({

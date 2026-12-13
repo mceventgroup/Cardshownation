@@ -1,3 +1,4 @@
+import { sharedDevice } from './desk-storage'
 import { getFloorplannerStorageNamespace } from './runtime'
 import type { BackgroundImage, BackgroundImageId } from '@floorplanner/domain/types'
 
@@ -11,7 +12,7 @@ type StoredBackgroundImage = {
 }
 
 function hasIndexedDb(): boolean {
-  return typeof indexedDB !== 'undefined'
+  return !sharedDevice() && typeof indexedDB !== 'undefined'
 }
 
 function openDb(legacy: boolean): Promise<IDBDatabase | null> {

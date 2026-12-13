@@ -919,6 +919,11 @@ export default function KonvaCanvas() {
     }
 
     // ── Active vendor assignment: click table to assign ──────────────────
+    if (isTable && tableId && useEditorStore.getState().workspaceTab === 'vendors' && useEditorStore.getState().tables[tableId]?.hold) {
+      setAssignmentHint('Held table. Release the hold in Tables before assigning.')
+      window.setTimeout(() => setAssignmentHint(null), 2600)
+      return
+    }
     if (activeVendorRef.current && isTable && tableId) {
       const vid = activeVendorRef.current
       const vendor = useEditorStore.getState().vendors[vid]
@@ -1861,7 +1866,7 @@ export default function KonvaCanvas() {
             const isHoveredVendorTable = assignment?.vendorId === hoveredVendorId
             const isActiveVendorTable = assignment?.vendorId === activeVendorId
             const hoveredVendorNeedsTables = hoveredVendorId ? (vendorRemainingMap.get(hoveredVendorId) ?? 0) > 0 : false
-            const isSuggestedTarget = !assignment && hoveredVendorNeedsTables
+            const isSuggestedTarget = !table.hold && !assignment && hoveredVendorNeedsTables
             const isSuggestedPremiumTarget = isSuggestedTarget && table.premium
             const assignedVendor = assignment ? vendorsRecord[assignment.vendorId] : null
             const inventoryMatch = vendorHasInventory(assignedVendor, showInventoryKey)
@@ -1900,8 +1905,8 @@ export default function KonvaCanvas() {
                 isDuplicate={duplicateIds.has(table.id)}
                 warningSeverity={warningSeverity}
                 draftPos={draftPositions[table.id] ?? null}
-                fillColor={fillColor}
-                vendorName={assignmentMap.get(table.id)?.vendorName}
+                fillColor={table.hold ? '#c4b5fd' : fillColor}
+                vendorName={table.hold ? 'Held' : assignmentMap.get(table.id)?.vendorName}
                 vendorCategory={assignmentMap.get(table.id)?.vendorCategory ?? null}
                 isHoveredVendor={isHoveredVendorTable}
                 isActiveVendor={isActiveVendorTable}

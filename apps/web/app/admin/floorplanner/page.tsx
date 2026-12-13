@@ -16,7 +16,7 @@ export default async function AdminFloorplannerPage() {
   ].filter((value): value is string => Boolean(value));
 
   return (
-    <div className="h-dvh overflow-hidden">
+    <div className="h-dvh overflow-clip">
       <FloorplanEditorPage
         navigation={{
           href: "/admin",

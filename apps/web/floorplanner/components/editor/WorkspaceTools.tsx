@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { Armchair, Grid2X2, Hand, Hash, MousePointer2, Pencil, Plus, Rows3, Ruler, X } from 'lucide-react'
 import { useEditorStore, selectSelectedRowId, type ActiveTool, type WorkspacePanel, type WorkspaceTab } from '@floorplanner/store/index'
 import { vendorDisplayName } from '@floorplanner/lib/vendor-resolution'
-import type { VendorId } from '@floorplanner/domain/types'
+import { holdReasons, type TableHold, type VendorId } from '@floorplanner/domain/types'
 import TableBuilderPanel from './TableBuilderPanel'
 import RowBuilderPanel from './RowBuilderPanel'
 import TablePropertiesPanel from './TablePropertiesPanel'
@@ -18,6 +18,7 @@ import SectionsPanel from './SectionsPanel'
 import BackgroundImagePanel from './BackgroundImagePanel'
 import CaseRentalsPanel from './CaseRentalsPanel'
 import SettingsPanel from './SettingsPanel'
+import ShowDesk from './ShowDesk'
 import WarningsPanel from './WarningsPanel'
 import VendorRosterPanel, { type VendorFilter } from './VendorRosterPanel'
 import VendorQuickAdd from './VendorQuickAdd'
@@ -121,6 +122,7 @@ function PlacementOptions() {
 export function WorkspaceTools({ selectionActions, historyActions }: { selectionActions: React.ReactNode; historyActions: React.ReactNode }) {
   const tab = useEditorStore(s => s.workspaceTab)
   const tool = useEditorStore(s => s.activeTool)
+  const [desk,setDesk] = useState(false)
   const selected = useEditorStore(s => [...s.selectedIds].filter(id => s.tables[id]).length)
   const placing = tool === 'place-table' || tool === 'place-row'
   return (
@@ -145,11 +147,41 @@ export function WorkspaceTools({ selectionActions, historyActions }: { selection
         </>}
         {tab === 'vendors' && <AssignmentTools />}
         {tab === 'review' && <PanelButton name="checks"><Grid2X2 size={16} aria-hidden />Layout checks</PanelButton>}
+        {(tab === 'vendors' || tab === 'review') && <button className={control+' bg-blue-50 font-semibold text-blue-800'} onClick={()=>setDesk(true)}>Show desk</button>}
+        {desk && <ShowDesk close={()=>setDesk(false)}/>}
         {historyActions}
       </div>
       {placing && <PlacementOptions key={tool} />}
     </div>
   )
+}
+
+function TableHolds() {
+  const tables = useEditorStore(s => s.tables)
+  const selected = useEditorStore(s => s.selectedIds)
+  const assignments = useEditorStore(s => s.vendorAssignments)
+  const dispatch = useEditorStore(s => s.dispatch)
+  const occupied = new Set(Object.values(assignments).map(a => a.tableId))
+  const free = [...selected].map(id => tables[id]).filter(t => t && !occupied.has(t.id))
+  const count = free.filter(t => t.hold).length
+  const [reason, setReason] = useState<TableHold>('Sponsor')
+  if (!free.length) return null
+  function change(after?: TableHold) {
+    const changes = free.filter(t => after ? !t.hold : !!t.hold).map(t => ({id:t.id,before:t.hold,after}))
+    if (changes.length) dispatch({type:'SET_TABLE_HOLD',changes,timestamp:Date.now()})
+  }
+  return <section aria-label="Table holds" className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-950">
+    <h3 className="font-semibold">Reserved tables</h3>
+    {count > 0 && <p>{free.filter(t => t.hold).map(t => t.label + ' · ' + t.hold).join(', ')}</p>}
+    {free.length > count && <div className="flex gap-2">
+      <select aria-label="Reserve for" className="min-w-0 flex-1 rounded-lg border bg-white p-2" value={reason} onChange={e => setReason(e.target.value as TableHold)}>
+        {holdReasons.map(r => <option key={r}>{r}</option>)}
+      </select>
+      <button className="rounded-lg bg-indigo-700 px-3 py-2 font-semibold text-white" onClick={() => change(reason)}>Hold {free.length-count} open</button>
+    </div>}
+    {count > 0 && <button className="rounded-lg border border-indigo-300 bg-white px-3 py-2 font-semibold" onClick={() => change()}>Release {count} held</button>}
+    <p>Held tables stay off the available list until released. Assigned tables stay unchanged.</p>
+  </section>
 }
 
 function SelectionPanel() {
@@ -158,6 +190,7 @@ function SelectionPanel() {
   if (!count) return <p className="p-3 text-sm text-slate-600">Select a table on the map to edit it.</p>
   return (
     <div className="space-y-3 p-3">
+      <TableHolds />
       {count > 1 ? <BulkTableEditPanel /> : <TablePropertiesPanel />}
       {rowId && <RowEditPanel rowId={rowId} />}
     </div>
@@ -194,7 +227,7 @@ export function WorkspaceInspector() {
         <h2 className="text-sm font-semibold text-slate-900">{panel === 'roster' ? 'Assignments' : panel && panels[panel]}</h2>
         <button aria-label="Close panel" className={control} onClick={() => setPanel(null)}><X size={17} aria-hidden /></button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
         <div className={panel === 'roster' ? 'flex h-full flex-col' : 'hidden'}><Roster key={generation} /></div>
         {panel === 'edit' && <SelectionPanel />}
         {panel === 'measure' && <MeasurementPanel />}

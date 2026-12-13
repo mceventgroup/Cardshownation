@@ -1,3 +1,4 @@
+import { holdReasons } from '../domain/types'
 import { parsePlanMetadata, parsePlanRoom } from './plan-metadata'
 import type {
   BackgroundImage,
@@ -91,7 +92,10 @@ function validateMap<T>(
 
 function parseTable(value: unknown, label: string): TableObject {
   const record = asRecord(value, label)
+  const hold = holdReasons.find(reason => reason === record.hold)
+  if (record.hold !== undefined && !hold) throw new Error('Invalid table hold.')
   return {
+    ...(hold ? { hold } : {}),
     id: expectString(record.id, `${label}.id`) as TableObject['id'],
     roomId: expectString(record.roomId, `${label}.roomId`),
     tableNumber: expectNumber(record.tableNumber, `${label}.tableNumber`),
@@ -146,11 +150,32 @@ function parseVendor(value: unknown, label: string): Vendor {
   const record = asRecord(value, label)
   if (record.orderFingerprint !== undefined && (typeof record.orderFingerprint !== 'string'
     || !/^[a-f0-9]{64}$/.test(record.orderFingerprint))) throw new Error('Invalid order fingerprint.')
+  for (const key of ['registeredAt','checkedInAt'] as const) {
+    if (record[key] != null && Math.abs(expectNumber(record[key], label + '.' + key)) > 8640000000000000)
+      throw new Error('Invalid booking date.')
+  }
+  const day: Partial<Vendor> = {}
+  for (const key of ['premiumTables','checkedInAt','totalCents','depositCents','cashCents','casesOut','casesReturned'] as const) {
+    if (record[key] == null) continue
+    const n = expectNumber(record[key], label + '.' + key)
+    if (!Number.isSafeInteger(n) || n < 0) throw new Error('Invalid booking value.')
+    day[key] = n
+  }
+  if (day.premiumTables !== undefined && (!day.premiumTables || day.premiumTables >= Number(record.tablesNeeded) || record.premium))
+    throw new Error('Invalid split booking.')
+  if ((day.depositCents??0)+(day.cashCents??0) > (day.totalCents??0))
+    throw new Error('Payments exceed the booking total.')
+  if ((day.casesOut ?? 0) > Number(record.cases)
+    || (day.casesReturned ?? 0) > (day.casesOut ?? 0)) throw new Error('Check table or case totals.')
+  if (record.locked !== undefined) day.locked = expectBoolean(record.locked, label + '.locked')
+  if (record.attendance === 'arrived' || record.attendance === 'waiting' || record.attendance === 'no-show') day.attendance = record.attendance
   const others = record.additionalOrderFingerprints
   if (others !== undefined && (!record.orderFingerprint || !Array.isArray(others) || others.length > 4999
     || others.some(id => typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id))
     || new Set([record.orderFingerprint, ...others]).size !== others.length + 1)) throw new Error('Invalid additional orders.')
   return {
+    ...day,
+    ...(record.registeredAt == null ? {} : { registeredAt: expectNumber(record.registeredAt, label + '.registeredAt') }),
     ...(record.orderFingerprint ? { orderFingerprint: record.orderFingerprint } : {}),
     ...(Array.isArray(others) ? { additionalOrderFingerprints: others } : {}),
     id: expectString(record.id, `${label}.id`) as Vendor['id'],

@@ -276,6 +276,7 @@ export interface BatchAssignVendorsCommand extends CommandBase {
 export interface ApplyImportCommand extends CommandBase {
   readonly type: 'APPLY_IMPORT'
   readonly importSessionId: ImportSessionId
+  readonly changes?: ReadonlyArray<import('./operations').BookingChange>
   readonly createdVendors: ReadonlyArray<Vendor>
   readonly createdAssignments: ReadonlyArray<VendorAssignment>
 }
@@ -373,7 +374,13 @@ export interface RemoveVendorsCommand extends CommandBase {
   readonly assignments: readonly VendorAssignment[]
 }
 
+export interface TableHoldCommand extends CommandBase {
+  readonly type: 'SET_TABLE_HOLD'
+  readonly changes: ReadonlyArray<{ id: TableId; before?: TableObject['hold']; after?: TableObject['hold'] }>
+}
+
 export type LayoutCommand =
+  | TableHoldCommand
   | RemoveVendorsCommand
   | UpdateMeasurementsCommand
   | PlaceTableCommand

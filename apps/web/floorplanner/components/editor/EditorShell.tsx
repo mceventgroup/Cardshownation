@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useCloudAutosave } from '@floorplanner/hooks/useCloudAutosave'
 import { useKeyboardShortcuts } from '@floorplanner/hooks/useKeyboardShortcuts'
@@ -14,6 +14,7 @@ import { buildShowInventoryOptions } from '@floorplanner/lib/show-inventory'
 import type { FloorplanEditorPageProps } from '@/app/floorplanner/editor-page'
 import Toolbar from './Toolbar'
 import { WorkspaceInspector } from './WorkspaceTools'
+import ShowDesk from './ShowDesk'
 import ShowModeSidebar from './ShowModeSidebar'
 import ShowModeVendorList from './ShowModeVendorList'
 import HelpCheatSheetModal from './HelpCheatSheetModal'
@@ -109,11 +110,32 @@ export default function EditorShell({
     [inventoryOptions, showInventoryKey],
   )
   const [presentationPanel, setPresentationPanel] = useState<'display' | 'vendors' | null>(null)
+  const [checkIn,setCheckIn]=useState(false)
   const [showHelp, setShowHelp] = useState(false)
   const [showFirstRun, setShowFirstRun] = useState(false)
 
   const [ready, setReady] = useState(false)
   const [theme, setTheme] = useState<EditorTheme>('light')
+  const workspace = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const area = workspace.current
+    const editor = area?.parentElement
+    if (!area || !editor) return
+
+    // Leave room for the pinned tools as the footer moves into view.
+    const fitWorkspace = () => {
+      const offset = Math.max(0, -editor.getBoundingClientRect().top)
+      area.style.marginTop = `${offset}px`
+    }
+    fitWorkspace()
+    window.addEventListener('scroll', fitWorkspace, { passive: true })
+    window.addEventListener('resize', fitWorkspace)
+    return () => {
+      window.removeEventListener('scroll', fitWorkspace)
+      window.removeEventListener('resize', fitWorkspace)
+    }
+  }, [ready])
 
   useLayoutEffect(() => {
     prepareDraftScope(storageNamespace)
@@ -222,9 +244,11 @@ export default function EditorShell({
   return (
     <div className={`fp-theme-root fp-theme-${theme} flex h-full w-full flex-col ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-950'}`}>
       {showMode ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 bg-slate-950 p-2 text-xs font-semibold text-white">
+        <div className="sticky top-0 z-30 flex shrink-0 flex-wrap items-center gap-2 bg-slate-950 p-2 text-xs font-semibold text-white">
           <button onClick={() => { setPresentationPanel(null); setShowMode(false) }} className="rounded-lg border border-slate-600 px-3 py-2 hover:bg-slate-800">Back to editor</button>
           <span className="hidden min-w-0 flex-1 truncate px-2 text-sm sm:block">{settings.eventName}</span>
+          <button className="rounded-lg border border-slate-600 px-3 py-2 hover:bg-slate-800" onClick={()=>setCheckIn(true)}>Check-in</button>
+          {checkIn && <ShowDesk day close={()=>setCheckIn(false)}/>}
           <button aria-pressed={presentationPanel === 'display'} onClick={() => setPresentationPanel(presentationPanel === 'display' ? null : 'display')} className="rounded-lg px-3 py-2 hover:bg-slate-800 aria-pressed:bg-blue-600">Show tools</button>
           <button aria-pressed={presentationPanel === 'vendors'} onClick={() => setPresentationPanel(presentationPanel === 'vendors' ? null : 'vendors')} className="rounded-lg px-3 py-2 hover:bg-slate-800 aria-pressed:bg-blue-600">Vendors</button>
         </div>
@@ -235,7 +259,7 @@ export default function EditorShell({
           navigation={navigation}
         />
       )}
-      <div className="flex-1 overflow-hidden">
+      <div ref={workspace} className="min-h-0 flex-1 overflow-hidden [overflow-anchor:none]">
         <div className="relative flex h-full flex-row overflow-hidden">
           {showMode && presentationPanel === 'display' && (
             <ShowModeSidebar

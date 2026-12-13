@@ -54,6 +54,19 @@ export type MutableCanvasState = {
   settings: LayoutSettings
 }
 
+function changeBookings(state: MutableCanvasState, changes: readonly import('../domain/operations').BookingChange[], reverse: boolean) {
+  const touched = new Set<string>()
+  for (const change of changes) {
+    const v = reverse ? change.before : change.after
+    state.vendors[v.id] = {...v}
+    touched.add(v.id)
+  }
+  for (const a of Object.values(state.vendorAssignments)) if (touched.has(a.vendorId)) {
+    a.paymentStatus = state.vendors[a.vendorId].paymentStatus
+    a.vendorCategory = state.vendors[a.vendorId].category
+  }
+}
+
 export function applyCommand(state: MutableCanvasState, command: LayoutCommand): void {
   switch (command.type) {
     case 'UPDATE_MEASUREMENTS': { state.measurements = command.next; break }
@@ -95,6 +108,18 @@ export function applyCommand(state: MutableCanvasState, command: LayoutCommand):
       for (const r of command.rotations) {
         const t = state.tables[r.tableId]
         if (t) t.rotation = r.nextRotation
+      }
+      break
+    }
+
+    case 'SET_TABLE_HOLD': {
+      for (const change of command.changes) {
+        const table = state.tables[change.id]
+        if (table) {
+          const reason = change.after
+          if (reason) table.hold = reason
+          else delete table.hold
+        }
       }
       break
     }
@@ -237,6 +262,7 @@ export function applyCommand(state: MutableCanvasState, command: LayoutCommand):
     case 'BATCH_ASSIGN_VENDORS':
     case 'APPLY_IMPORT': {
       if (command.type === 'APPLY_IMPORT') {
+        changeBookings(state,command.changes ?? [],false)
         for (const v of command.createdVendors) {
           state.vendors[v.id] = { ...v }
         }
@@ -399,6 +425,18 @@ export function reverseCommand(state: MutableCanvasState, command: LayoutCommand
       for (const r of command.rotations) {
         const t = state.tables[r.tableId]
         if (t) t.rotation = r.prevRotation
+      }
+      break
+    }
+
+    case 'SET_TABLE_HOLD': {
+      for (const change of command.changes) {
+        const table = state.tables[change.id]
+        if (table) {
+          const reason = change.before
+          if (reason) table.hold = reason
+          else delete table.hold
+        }
       }
       break
     }
@@ -567,6 +605,7 @@ export function reverseCommand(state: MutableCanvasState, command: LayoutCommand
     case 'BATCH_ASSIGN_VENDORS':
     case 'APPLY_IMPORT': {
       if (command.type === 'APPLY_IMPORT') {
+        changeBookings(state,command.changes ?? [],true)
         for (const v of command.createdVendors) {
           delete state.vendors[v.id]
         }

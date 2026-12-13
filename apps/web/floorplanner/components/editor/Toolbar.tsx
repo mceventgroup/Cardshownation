@@ -226,7 +226,7 @@ export default function Toolbar({ theme, onToggleTheme, navigation }: ToolbarPro
   }, [allSelectedPremium, dispatch, selectedTableIds, tables])
 
   return (
-    <>
+    <div className="sticky top-0 z-30 shrink-0">
       <div ref={toolbarRef} className="relative z-30 shrink-0">
         <div onClick={e => {
           if (!(e.target as Element).closest('[aria-haspopup="menu"]')) setOpenMenu(null)
@@ -351,6 +351,6 @@ export default function Toolbar({ theme, onToggleTheme, navigation }: ToolbarPro
           <button onClick={() => setFileError(null)} className="ml-2 font-bold hover:opacity-75">x</button>
         </div>
       )}
-    </>
+    </div>
   )
 }

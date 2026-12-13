@@ -18,7 +18,7 @@ export default async function FloorplannerTestWorkspacePage({
 
   const checkAccess = (await searchParams).privacy === "1";
   return (
-    <div className="h-dvh overflow-hidden">
+    <div className="h-dvh overflow-clip">
       <FloorplanEditorPage
         cloudBasePath="/api/floorplanner"
         showLabel="Fixture Floor Planner"
