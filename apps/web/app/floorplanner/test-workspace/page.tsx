@@ -9,17 +9,20 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function FloorplannerTestWorkspacePage() {
+export default async function FloorplannerTestWorkspacePage({
+  searchParams,
+}: { searchParams: Promise<{ privacy?: string }> }) {
   if (process.env.CSN_DATA_MODE !== "fixture") {
     notFound();
   }
 
+  const checkAccess = (await searchParams).privacy === "1";
   return (
     <div className="h-dvh overflow-hidden">
       <FloorplanEditorPage
         cloudBasePath="/api/floorplanner"
         showLabel="Fixture Floor Planner"
-        storageNamespace="e2e-floorplanner"
+        storageNamespace={checkAccess ? "account-fixture" : "e2e-floorplanner"}
       />
     </div>
   );

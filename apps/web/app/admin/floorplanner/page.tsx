@@ -1,10 +1,11 @@
+import { staffDraftNamespace } from "@floorplanner/lib/runtime";
 import { requireAdminSession } from "@/lib/admin-auth";
 import { FloorplanEditorPage } from "@/app/floorplanner/editor-page";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminFloorplannerPage() {
-  await requireAdminSession("/admin/floorplanner");
+  const session = await requireAdminSession("/admin/floorplanner");
   const hasDatabaseUrl = Boolean(process.env.DATABASE_URL?.trim());
   const hasCloudSessionSecret =
     (process.env.FLOORPLANNER_SESSION_SECRET?.trim().length ?? 0) >= 32;
@@ -24,7 +25,7 @@ export default async function AdminFloorplannerPage() {
         }}
         cloudBasePath="/api/floorplanner"
         showLabel="Admin Workspace"
-        storageNamespace="admin"
+        storageNamespace={staffDraftNamespace("admin", session.user.id)}
       />
     </div>
   );

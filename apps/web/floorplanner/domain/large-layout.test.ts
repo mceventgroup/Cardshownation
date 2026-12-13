@@ -70,7 +70,8 @@ test('overlap sweep keeps real collisions and ignores distant tables', () => {
 test('a realistic 400-table show can auto-assign every vendor need', () => {
   const tables = Object.fromEntries(
     Array.from({ length: 400 }, (_, index) => {
-      const table = makeTable(index)
+      // Twenty premium bookings need forty adjacent premium tables.
+      const table = { ...makeTable(index), x: index % 20 * 72, premium: index < 40 }
       return [table.id, table]
     }),
   )
@@ -82,7 +83,12 @@ test('a realistic 400-table show can auto-assign every vendor need', () => {
   )
 
   const result = autoAssignVendors(tables, vendors, {})
+  const acrossAisles = Object.fromEntries(Object.values(tables).map(t => [t.id, { ...t, x: t.x * 120 / 72 }]))
+  const separated = autoAssignVendors(acrossAisles, vendors, {})
+  assert.equal(separated.assignments.length, 0)
+  assert.equal(separated.unassignedVendors.length, 200)
   assert.equal(result.assignments.length, 400)
+  for (const a of result.assignments) assert.equal(tables[a.tableId].premium, vendors[a.vendorId].premium)
   assert.equal(result.unassignedVendors.length, 0)
   assert.equal(result.unassignedTables.length, 0)
   assert.equal(new Set(result.assignments.map(assignment => assignment.tableId)).size, 400)

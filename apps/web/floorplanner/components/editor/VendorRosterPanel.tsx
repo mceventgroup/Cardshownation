@@ -14,6 +14,7 @@ import {
 } from '@floorplanner/store/index'
 import type { TableId, Vendor, VendorAssignment } from '@floorplanner/domain/types'
 import { resolveVendorBuckets, vendorDisplayName } from '@floorplanner/lib/vendor-resolution'
+import { downloadCSV, vendorReports } from '@floorplanner/domain/vendor-converter'
 import { autoAssignVendors } from '@floorplanner/domain/auto-assign'
 import { createAssignmentId } from '@floorplanner/lib/id'
 import { DRAFT_LAYOUT_ID } from '@floorplanner/lib/defaults'
@@ -467,40 +468,53 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
   function assignActiveVendorToSelection() {
     const vendor = activeVendorId ? vendors[activeVendorId] : null
     if (!vendor) return
-    const tableIds = [...selectedIds].filter(id => Boolean(tables[id])) as TableId[]
+    const tableIds = [...selectedIds].filter(id => tables[id] && assignmentMap.get(id as TableId)?.vendorId !== vendor.id) as TableId[]
     if (tableIds.length === 0) return
 
     const replacedAssignments = tableIds.flatMap(id => {
       const assignment = assignmentMap.get(id)
       return assignment ? [assignment] : []
     })
-    dispatch({
+    const applied = dispatch({
       type: 'BATCH_ASSIGN_VENDORS',
       createdAssignments: tableIds.map(id => buildAssignment(vendor, id)),
       replacedAssignments,
       timestamp: Date.now(),
     })
+    if (!applied) return setAssignmentMessage('No assignments changed.')
     setAssignmentMessage(`Assigned ${tableIds.length} table${tableIds.length === 1 ? '' : 's'} to ${vendorDisplayName(vendor)}.`)
+  }
+
+  function exportRoster(publicOnly: boolean) {
+    const {staff, directory, personalNames} = vendorReports(tables, vendors, assignments)
+    if (!publicOnly) {
+      if (window.confirm('Download all vendors, including emails, payments and notes? Keep this staff file private.')) downloadCSV('Private-vendor-roster.csv', staff)
+    } else if (!directory) {
+      setAssignmentMessage('The directory needs assigned vendors with unique table labels. Check for missing tables or unmatched assignments.')
+    } else if (window.confirm(`Export ${directory.length - 1} public names and their tables? ${personalNames} use a contact name. Confirm you have reviewed the names for sharing.`)) {
+      downloadCSV('Public-vendor-directory.csv', directory)
+    }
   }
 
   function handleAutoAssign() {
     const result = autoAssignVendors(tables, vendors, assignments)
     if (result.assignments.length === 0) {
-      setAssignmentMessage('No open vendor needs could be matched to available tables.')
+      setAssignmentMessage('No matching block of open tables. Check premium status and adjacent space in each room.')
       return
     }
-    if (!window.confirm(`Assign ${result.assignments.length} open table${result.assignments.length === 1 ? '' : 's'} automatically? You can undo this in one step.`)) return
+    if (!window.confirm(`Assign ${result.assignments.length} open table${result.assignments.length === 1 ? '' : 's'} by tier and adjacent space? ${result.unassignedVendors.length} bookings will still need placement. You can undo this in one step.`)) return
 
     const createdAssignments = result.assignments.map(item => {
       const vendor = vendors[item.vendorId]
       return buildAssignment(vendor, item.tableId)
     })
-    dispatch({
+    const applied = dispatch({
       type: 'BATCH_ASSIGN_VENDORS',
       createdAssignments,
       replacedAssignments: [],
       timestamp: Date.now(),
     })
+    if (!applied) return setAssignmentMessage('The roster or map changed. Check the selected tables and try again.')
     setAssignmentMessage(
       result.unassignedVendors.length > 0
         ? `Assigned ${createdAssignments.length} tables. ${result.unassignedVendors.length} vendor${result.unassignedVendors.length === 1 ? '' : 's'} still need space.`
@@ -680,6 +694,8 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
           ) : (
             <span className="text-xs text-slate-600">Choose a vendor below, then click open tables on the map or assign the current selection.</span>
           )}
+          <button disabled={!Object.keys(vendors).length} onClick={() => exportRoster(false)} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium disabled:opacity-50">Private roster CSV</button>
+          <button disabled={!Object.keys(assignments).length} onClick={() => exportRoster(true)} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium disabled:opacity-50">Public directory CSV</button>
           <button onClick={handleAutoAssign} className="ml-auto rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100">
             Auto-assign open booths
           </button>

@@ -63,6 +63,12 @@
 }
 
 @layer components {
+  /* An opaque modal alone leaves underlying dialogs readable to assistive
+     technology. Hide the editor and its portals while rechecking access. */
+  body:has(> dialog[data-planner-privacy][open]) :not([data-planner-privacy], [data-planner-privacy] *) {
+    visibility: hidden !important;
+  }
+
   .fp-theme-dark {
     background:
       radial-gradient(circle at top, rgba(30, 41, 59, 0.78), rgba(2, 6, 23, 0.96) 42%),

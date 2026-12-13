@@ -10,6 +10,7 @@ import type {
   LayoutSettings,
   BackgroundImage,
 } from '@floorplanner/domain/types'
+import { bookingTier } from '../domain/booking-identity'
 import { validateDocumentSlice } from './document-schema'
 import { compareSavedLayouts } from './saved-layout-date'
 import {
@@ -37,7 +38,17 @@ export interface DocumentSlice {
   backgroundImages: Record<string, BackgroundImage>
 }
 
+// Only an existing locally saved, account-scoped draft can refer to an old
+// image. Uploaded files, show-only and role-only drafts never get this path.
+const legacyAccountDrafts = new WeakSet<DocumentSlice>()
+function trackLegacyImages(payload: PersistedPayload) {
+  if (!payload.scopedAssets && getFloorplannerStorageNamespace().startsWith('account-')) {
+    legacyAccountDrafts.add(payload.data)
+  }
+}
+
 interface PersistedPayload {
+  scopedAssets?: boolean
   version: number
   data: DocumentSlice
   savedAt: string
@@ -85,7 +96,7 @@ export async function restoreBackgroundImagePayloads(slice: DocumentSlice): Prom
 
   return {
     ...slice,
-    backgroundImages: await loadBackgroundImagesExternally(slice.backgroundImages),
+    backgroundImages: await loadBackgroundImagesExternally(slice.backgroundImages, legacyAccountDrafts.has(slice)),
   }
 }
 
@@ -125,6 +136,7 @@ export function saveToLocalStorage(slice: DocumentSlice): SaveError | null {
     }
 
     const payload: PersistedPayload = {
+      scopedAssets: true,
       version: CURRENT_VERSION,
       data: detachBackgroundImagePayloads(slice),
       savedAt: new Date().toISOString(),
@@ -165,6 +177,7 @@ export function loadFromLocalStorage(): DocumentSlice | null {
     const migrated = migrate(payload)
     migrated.data = validateDocumentSlice(migrated.data)
     migrateToMultiLayout(migrated.data)
+    trackLegacyImages(migrated)
     return migrated.data
   } catch {
     return null
@@ -288,6 +301,7 @@ export function saveLayoutAs(name: string, slice: DocumentSlice): string {
     void saveBackgroundImagesExternally(slice.backgroundImages)
   }
   const payload: PersistedPayload = {
+    scopedAssets: true,
     version: CURRENT_VERSION,
     data: detachBackgroundImagePayloads(slice),
     savedAt: now,
@@ -325,6 +339,7 @@ export function loadLayout(id: string): DocumentSlice | null {
     manifest.activeLayoutId = id
     saveManifest(manifest)
     localStorage.setItem(storageKey, JSON.stringify(migrated))
+    trackLegacyImages(migrated)
     return migrated.data
   } catch {
     return null
@@ -340,15 +355,17 @@ export function renameLayout(id: string, newName: string): void {
   }
 }
 
-export function clearAllLayouts(): void {
+export function clearAllLayouts(): Promise<void> {
   const { layoutPrefix, manifestKey, storageKey } = getStorageKeys()
-  const manifest = loadManifest()
-  for (const layout of manifest.layouts) {
-    localStorage.removeItem(layoutPrefix + layout.id)
+  // Include recoverable device copies missing from a damaged manifest.
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const key = localStorage.key(i)
+    if (key?.startsWith(layoutPrefix)) localStorage.removeItem(key)
   }
   localStorage.removeItem(manifestKey)
+  writeCloudSaveLink(null)
   localStorage.removeItem(storageKey)
-  void clearAllBackgroundImagesExternally()
+  return clearAllBackgroundImagesExternally()
 }
 
 export function duplicateLayout(id: string, newName?: string): string | null {
@@ -467,7 +484,7 @@ function migrate(payload: PersistedPayload): PersistedPayload {
   }
   for (const v of Object.values(payload.data.vendors)) {
     if ((v as { premium?: boolean }).premium === undefined) {
-      (v as { premium: boolean }).premium = false
+      (v as { premium: boolean }).premium = bookingTier(v.category ?? '') === 'Premium'
     }
     if ((v as { inventory?: string | null }).inventory === undefined) {
       ;(v as { inventory: string | null }).inventory = null

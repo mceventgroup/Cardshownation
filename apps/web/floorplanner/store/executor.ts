@@ -210,6 +210,11 @@ export function applyCommand(state: MutableCanvasState, command: LayoutCommand):
 
     // ── Vendor assignment commands ────────────────────────────────────────
 
+    case 'REMOVE_VENDORS': {
+      for (const a of command.assignments) delete state.vendorAssignments[a.id]
+      for (const v of command.vendors) delete state.vendors[v.id]
+      break
+    }
     case 'ASSIGN_VENDOR': {
       if (command.prevAssignment) {
         delete state.vendorAssignments[command.prevAssignment.id]
@@ -236,17 +241,11 @@ export function applyCommand(state: MutableCanvasState, command: LayoutCommand):
           state.vendors[v.id] = { ...v }
         }
       }
-      for (const a of command.replacedAssignments) {
+      if (command.type === 'BATCH_ASSIGN_VENDORS') for (const a of command.replacedAssignments) {
         delete state.vendorAssignments[a.id]
       }
       for (const a of command.createdAssignments) {
         state.vendorAssignments[a.id] = { ...a }
-      }
-      if (command.type === 'APPLY_IMPORT') {
-        for (const delta of command.vendorTableCountDeltas) {
-          const vendor = state.vendors[delta.vendorId]
-          if (vendor) vendor.tablesNeeded += delta.delta
-        }
       }
       break
     }
@@ -541,6 +540,11 @@ export function reverseCommand(state: MutableCanvasState, command: LayoutCommand
 
     // ── Vendor assignment commands ────────────────────────────────────────
 
+    case 'REMOVE_VENDORS': {
+      for (const v of command.vendors) state.vendors[v.id] = { ...v }
+      for (const a of command.assignments) state.vendorAssignments[a.id] = { ...a }
+      break
+    }
     case 'ASSIGN_VENDOR': {
       delete state.vendorAssignments[command.assignment.id]
       if (command.prevAssignment) {
@@ -566,15 +570,11 @@ export function reverseCommand(state: MutableCanvasState, command: LayoutCommand
         for (const v of command.createdVendors) {
           delete state.vendors[v.id]
         }
-        for (const delta of command.vendorTableCountDeltas) {
-          const vendor = state.vendors[delta.vendorId]
-          if (vendor) vendor.tablesNeeded -= delta.delta
-        }
       }
       for (const a of command.createdAssignments) {
         delete state.vendorAssignments[a.id]
       }
-      for (const a of command.replacedAssignments) {
+      if (command.type === 'BATCH_ASSIGN_VENDORS') for (const a of command.replacedAssignments) {
         state.vendorAssignments[a.id] = { ...a }
       }
       break

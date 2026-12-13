@@ -8,11 +8,11 @@ function notFoundResponse() {
 }
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ showId: string; id: string }> }
 ) {
   const { showId, id } = await context.params;
-  const access = await getFloorplanAccess(showId);
+  const access = await getFloorplanAccess(showId, request.headers);
   if (!access) {
     return unauthorizedResponse();
   }
@@ -26,11 +26,11 @@ export async function GET(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ showId: string; id: string }> }
 ) {
   const { showId, id } = await context.params;
-  const access = await getFloorplanAccess(showId);
+  const access = await getFloorplanAccess(showId, request.headers);
   if (!access) {
     return unauthorizedResponse();
   }

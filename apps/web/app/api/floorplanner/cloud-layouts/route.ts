@@ -1,3 +1,4 @@
+import { matchesWorkspace } from "@floorplanner/lib/runtime";
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { validateDocumentSlice } from "@floorplanner/lib/document-schema";
@@ -33,7 +34,7 @@ function isStandaloneCloudConfigured() {
 
 export async function GET(request: NextRequest) {
   const session = await getFloorplannerWorkspaceSession();
-  if (!session) {
+  if (!session || !matchesWorkspace(request.headers, session.user.id, session.role.toLowerCase())) {
     return unauthorizedResponse();
   }
 
@@ -59,7 +60,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const session = await getFloorplannerWorkspaceSession();
-  if (!session) {
+  if (!session || !matchesWorkspace(request.headers, session.user.id, session.role.toLowerCase())) {
     return unauthorizedResponse();
   }
 
