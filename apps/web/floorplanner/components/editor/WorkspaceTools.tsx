@@ -77,6 +77,9 @@ function AssignmentTools() {
   const vendors = useEditorStore(s => s.vendors)
   const list = useMemo(() => Object.values(vendors).sort((a, b) => vendorDisplayName(a).localeCompare(vendorDisplayName(b))), [vendors])
   return <>
+    <button type="button" className={control} onClick={() => window.dispatchEvent(new Event('floorplanner:open-vendor-import'))}>
+      <Plus size={16} aria-hidden />Import vendors
+    </button>
     <PanelButton name="roster">{visible ? 'Focus map' : 'Show vendor filters'}</PanelButton>
     {!visible && list.length > 0 && (
       <select aria-label="Vendor to assign" value={active ?? ''} onChange={e => setActive((e.target.value || null) as VendorId | null)}
@@ -168,11 +171,9 @@ function Roster() {
   return <>
     <VendorRosterPanel compact search={search} onSearchChange={setSearch} filter={filter} onFilterChange={setFilter} />
     <details className="shrink-0 border-t border-slate-200 bg-white">
-      <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-slate-700">Add or import vendors</summary>
+      <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-slate-700">Add vendor</summary>
       <VendorQuickAdd />
       <div className="space-y-3 p-3">
-        <button onClick={() => window.dispatchEvent(new Event('floorplanner:open-vendor-import'))}
-          className="w-full rounded-xl bg-slate-900 px-3 py-2.5 text-sm font-semibold text-white">Import vendor list</button>
         <button onClick={() => { if (window.confirm('Remove all vendors and clear all vendor-to-table assignments?')) clearVendors() }}
           className="w-full rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">Clear all vendors</button>
       </div>

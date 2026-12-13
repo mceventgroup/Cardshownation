@@ -145,6 +145,8 @@ export interface VendorAssignment {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface Vendor {
+  /** Opaque duplicate check for a store booking. No raw order IDs. */
+  orderFingerprint?: string
   id: VendorId
   name: string
   firstName?: string | null

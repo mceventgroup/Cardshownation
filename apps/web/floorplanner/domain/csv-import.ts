@@ -10,7 +10,7 @@
 //   → resolveConflicts → (caller confirms) → [ApplyImportCommand dispatched]
 // ─────────────────────────────────────────────────────────────────────────────
 
-import type { TableObject, LayoutId, UserId, ImportSessionId } from './types'
+import type { Vendor, TableObject, LayoutId, UserId, ImportSessionId } from './types'
 import type {
   ImportSession,
   ImportRow,
@@ -24,6 +24,7 @@ import type {
 
 /** Raw parsed CSV output — column headers and row data, no domain logic yet. */
 export interface ParsedCSV {
+  orderFingerprints?: (string | undefined)[]
   headers: string[]
   rows: Array<Record<string, string>>
   rowCount: number
@@ -98,10 +99,11 @@ export interface CSVImportModule {
     parsed: ParsedCSV,
     mapping: FieldMapping,
     existingTables: ReadonlyArray<TableObject>,
-    existingAssignments: ReadonlyArray<{ tableId: string }>,
+    existingAssignments: ReadonlyArray<{ tableId: string; vendorName?: string }>,
     layoutId: LayoutId,
     createdBy: UserId,
     sessionId: ImportSessionId,
+    existingVendors?: ReadonlyArray<Vendor>,
   ): ImportSession
 
   /**

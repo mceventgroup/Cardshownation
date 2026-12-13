@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DocumentSlice } from "./persistence";
-import { configureFloorplannerRuntime } from "./runtime";
+import { configureFloorplannerRuntime, WORKSPACE_HEADER } from "./runtime";
 import {
   CloudRevisionConflictError,
   listCloudLayouts,
@@ -145,3 +145,27 @@ test("saveCloudLayout preserves revision-conflict details", async () => {
     configureFloorplannerRuntime({ cloudBasePath: "" });
   }
 });
+
+test('cloud reads, writes and removals carry the opened workspace even if browser cookies change', async () => {
+  const { getCloudSession, deleteCloudLayout } = await import('./cloud-layouts')
+  const original = global.fetch
+  const owner = 'private/admin/actor'
+  configureFloorplannerRuntime({storageNamespace:owner,cloudBasePath:'/api/floorplanner'})
+  let requests = 0
+  try {
+    global.fetch = async (_, init) => {
+      requests++
+      assert.equal(new Headers(init?.headers).get(WORKSPACE_HEADER), owner)
+      return Response.json({available:true,authenticated:true,layouts:[],layout:{...accountRow,data:emptyDocument}})
+    }
+    await getCloudSession()
+    await listCloudLayouts()
+    await loadCloudLayout(accountRow.id)
+    await saveCloudLayout({data:emptyDocument,name:'Test'})
+    await deleteCloudLayout(accountRow.id)
+    assert.equal(requests,5)
+  } finally {
+    global.fetch = original
+    configureFloorplannerRuntime({storageNamespace:'default',cloudBasePath:''})
+  }
+})

@@ -1,11 +1,12 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useCloudAutosave } from '@floorplanner/hooks/useCloudAutosave'
 import { useKeyboardShortcuts } from '@floorplanner/hooks/useKeyboardShortcuts'
-import { useEditorStore, selectShowCaseHighlights, selectShowInventoryKey, selectShowMode, selectShowSectionColors } from '@floorplanner/store/index'
+import { prepareDraftScope, useEditorStore, selectShowCaseHighlights, selectShowInventoryKey, selectShowMode, selectShowSectionColors } from '@floorplanner/store/index'
 import { exportFloorplanImage, exportVendorAssignmentsCsv, exportVendorListImage, printShowModeSheet, printVendorManifest, printVendorTableAssignments } from '@floorplanner/lib/export'
+import WorkspacePrivacy from './WorkspacePrivacy'
 import { hasPendingEditorChanges } from '@floorplanner/lib/editor-save-state'
 import { loadFromLocalStorage } from '@floorplanner/lib/persistence'
 import { configureFloorplannerRuntime } from '@floorplanner/lib/runtime'
@@ -111,15 +112,18 @@ export default function EditorShell({
   const [showHelp, setShowHelp] = useState(false)
   const [showFirstRun, setShowFirstRun] = useState(false)
 
+  const [ready, setReady] = useState(false)
   const [theme, setTheme] = useState<EditorTheme>('light')
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    prepareDraftScope(storageNamespace)
     configureFloorplannerRuntime({
       cloudBasePath,
       showLabel,
       storageNamespace,
     })
     hydrateFromStorage()
+    setReady(true)
     if (!loadFromLocalStorage() && initialCloudLayout) {
       loadDocumentSlice(initialCloudLayout.data, {
         source: 'cloud',
@@ -214,6 +218,7 @@ export default function EditorShell({
     })
   }, [])
 
+  if (!ready) return null
   return (
     <div className={`fp-theme-root fp-theme-${theme} flex h-full w-full flex-col ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-950'}`}>
       {showMode ? (
@@ -290,6 +295,7 @@ export default function EditorShell({
           {!showMode && <WorkspaceInspector />}
         </div>
       </div>
+      {storageNamespace !== 'e2e-floorplanner' && <WorkspacePrivacy />}
       {showHelp && <HelpCheatSheetModal onClose={() => setShowHelp(false)} />}
       {showFirstRun && !showMode && (
         <FirstRunModal

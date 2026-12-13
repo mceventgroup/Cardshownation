@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-async function openEditor(page: import("@playwright/test").Page) {
-  await page.goto("/floorplanner/test-workspace");
+async function openEditor(page: import("@playwright/test").Page, url = "/floorplanner/test-workspace") {
+  await page.goto(url);
   const essentialCookies = page.getByRole("button", { name: "Essential only" });
   const startButton = page.getByRole("button", { name: "Start Editing" });
   const projectButton = page.getByRole("button", { name: "Project" });
@@ -96,11 +96,11 @@ test("floor planner project and vendor workflows stay understandable", async ({ 
 
   const projects = page.getByRole("dialog", { name: "Open shows" });
   await expect(projects.getByRole("textbox", { name: "Search saved shows" })).toBeVisible();
-  await expect(projects.getByText("Device copies stay in this browser. Cloud autosave keeps account shows available on your other devices.")).toBeVisible();
+  await expect(projects.getByText(/Device copies stay in this browser for your signed-in workspace\. On shared computers/)).toBeVisible();
   await projects.getByRole("button", { name: "Close saved shows" }).click();
 
   await page.getByRole("button", { name: "Vendors", exact: true }).click();
-  await page.getByText('Add or import vendors', { exact: true }).click();
+  await page.getByText('Add vendor', { exact: true }).click();
   await page.getByRole("textbox", { name: "Vendor name" }).fill("River City Cards");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByText("River City Cards", { exact: true }).click();
@@ -125,10 +125,10 @@ test('vendor sidebar preserves filters and sorting while the map stays full heig
     const tables = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`t${i}`, {
       id: `t${i}`, x: 100 + i % 4 * 100, y: 100 + Math.floor(i / 4) * 100, width: 72, height: 30,
       rotation: 0, shape: 'rectangle', roomId: 'R1', tableNumber: i + 1, displayId: `B${i + 1}`, label: `B${i + 1}`,
-      labelOverridden: false, rowId: null, sectionId: null, order: i, premium: false,
+      labelOverridden: false, rowId: null, sectionId: null, order: i, premium: i < 3 || i === 6,
     }]));
     const vendorAssignments = Object.fromEntries(['beta', 'gamma', 'echo', 'echo'].map((id, i) => [`a${i}`, {
-      id: `a${i}`, tableId: `t${i}`, layoutId: 'draft', vendorId: id, vendorName: vendors[id].name,
+      id: `a${i}`, tableId: `t${[0, 3, 7, 8][i]}`, layoutId: 'draft', vendorId: id, vendorName: vendors[id].name,
       vendorCategory: null, colorOverride: null, notes: null, paymentStatus: 'unknown', importSessionId: null,
     }]));
     localStorage.setItem('floorplanner:e2e-floorplanner:layout', JSON.stringify({ version: 1, savedAt: new Date().toISOString(), data: {
@@ -514,7 +514,7 @@ test('vendor sharing downloads real PDFs and images and prints one page per vend
   await page.locator('.konvajs-content').click({ position: { x: 400, y: 250 } });
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Vendors', exact: true }).click();
-  await page.getByText('Add or import vendors', { exact: true }).click();
+  await page.getByText('Add vendor', { exact: true }).click();
   for (const name of ['Alpha Cards', 'Beta Collectibles']) {
     await page.getByRole('textbox', { name: 'Vendor name' }).fill(name);
     await page.getByRole('button', { name: 'Add', exact: true }).click();
@@ -603,7 +603,7 @@ test('show preparation offers separate JPEGs, table signs, social graphics, and 
   await page.locator('.konvajs-content').click({ position: { x: 400, y: 250 } });
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Vendors', exact: true }).click();
-  await page.getByText('Add or import vendors', { exact: true }).click();
+  await page.getByText('Add vendor', { exact: true }).click();
   await page.getByRole('textbox', { name: 'Vendor name' }).fill('River City Cards');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   page.once('dialog', dialog => dialog.accept());
@@ -633,3 +633,181 @@ test('show preparation offers separate JPEGs, table signs, social graphics, and 
   await dialog.getByRole('button', { name: 'Close print and share' }).click();
   await expect(page.getByRole('spinbutton', { name: 'Cases for River City Cards' })).toHaveValue('3');
 });
+
+test('vendor import reviews store orders, blocks repeats, and applies one undoable change', async ({ page }) => {
+  await openEditor(page)
+  const button = (name: string) => page.getByRole('button', { name, exact:true })
+  await button('Vendors').click()
+  const dialog = page.getByRole('dialog',{name:'Import vendors'})
+  const source = 'order_number,billing_first_name,billing_last_name,billing_company,billing_email,item_name,item_quantity,status,event_name,table_type\n' +
+    '401,Avery,Lee,Prairie Sports,avery@example.com,Table booking,2,processing,Wichita,Standard\n' +
+    '402,Jordan,Diaz,River City,jordan@example.com,Table booking,1,on-hold,Wichita,Premium\n' +
+    '403,Morgan,Reed,Maple,reed@example.com,Table booking,1,cancelled,Wichita,Standard\n' +
+    '404,Casey,Smith,North Hall,casey@example.com,Table booking,3,completed,Topeka,Standard\n' +
+    '405,Jordan,Diaz,River City,jordan@example.com,Case rental,2,completed,Wichita,Premium'
+  async function preview() {
+    await button('Import vendors').click()
+    await dialog.locator('input[type=file]').setInputFiles({name:'woo.csv',mimeType:'text/csv',buffer:Buffer.from(source)})
+    await button('Match columns').click()
+    await expect(dialog.getByLabel('Public company')).toHaveValue('billing_company')
+    await dialog.getByLabel('Select one show').selectOption('Wichita')
+    await dialog.getByRole('checkbox',{name:/Table booking/}).check()
+    await button('Review vendors').click()
+    await expect(dialog.getByLabel('Public name row 1')).toHaveValue('Prairie Sports')
+    await expect(dialog.getByLabel('Include record 3')).toBeDisabled()
+    await expect(button('Apply import')).toBeDisabled()
+  }
+  await preview()
+  await dialog.getByRole('checkbox',{name:/I checked/}).check()
+  await dialog.getByLabel('Payment row 2').selectOption('partial')
+  await expect(button('Apply import')).toBeDisabled()
+  await dialog.getByRole('checkbox',{name:/I checked/}).check()
+  await button('Apply import').click()
+  await expect(dialog).toContainText('2 vendors added · 3 tables requested · 0 placed')
+  await button('View roster').click()
+  await expect(page.getByLabel('Vendor results',{exact:true})).toContainText('River City')
+  await preview()
+  await expect(dialog.getByText('Duplicate skipped')).toHaveCount(2)
+  await expect(dialog).toContainText('No new vendors to import')
+  await button('Close import').click()
+  await button('Undo').click()
+  await expect(page.getByLabel('Vendor results',{exact:true})).not.toContainText('River City')
+})
+
+test('phone grid supports creating a vendor without assigning a missing table', async ({page}) => {
+  await page.setViewportSize({width:390,height:844})
+  await openEditor(page)
+  const button = (name: string) => page.getByRole('button', {name,exact:true})
+  await button('Vendors').click()
+  await button('Import vendors').click()
+  const dialog = page.getByRole('dialog',{name:'Import vendors'})
+  const download = page.waitForEvent('download')
+  await button('Place later').click()
+  expect((await download).suggestedFilename()).toBe('Vendor-Import.csv')
+  await button('Spreadsheet view').click()
+  await dialog.getByLabel('Company row 1').fill('Elm Cards')
+  await dialog.getByLabel('Table Number row 1').fill('1-2')
+  await dialog.getByLabel('Quantity row 1').fill('2')
+  await button('Match columns').click()
+  await button('Review vendors').click()
+  await dialog.getByLabel('Resolve row 1').selectOption('create-unplaced')
+  await expect(dialog).toContainText('zero assignments')
+  await dialog.getByRole('checkbox',{name:/I checked/}).check()
+  await button('Apply import').click()
+  await expect(dialog).toContainText('2 tables requested · 0 placed')
+  await button('View roster').click()
+  await expect(page.getByLabel('Vendor results',{exact:true})).toContainText('Elm Cards')
+})
+
+test('Excel preview keeps source data out of saved shows and prevents a renamed order replay', async ({page}) => {
+  const {zipSync,strToU8} = await import('fflate')
+  // Generate a small XLSX locally to exercise the browser reader with no customer records.
+  const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const data = [['Order ID','Company','Email','Item','Item Qty','Variation','Other'],
+    ['private-ref-557','North Cards','north@example.com','Reservation','2','Premium','unmapped-value']]
+  const sheet = data.map((row,i) => '<row r="'+(i+1)+'">'+row.map((cell,j)=>
+    '<c r="'+String.fromCharCode(65+j)+(i+1)+'" t="inlineStr"><is><t>'+cell+'</t></is></c>').join('')+'</row>').join('')
+  const book = zipSync({
+    'xl/workbook.xml':strToU8('<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><sheets><sheet name="Bookings" sheetId="1" r:id="rId1"/></sheets></workbook>'),
+    'xl/_rels/workbook.xml.rels':strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="'+rel+'/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'),
+    'xl/worksheets/sheet1.xml':strToU8('<worksheet xmlns="'+ns+'"><dimension ref="A1:G2"/><sheetData>'+sheet+'</sheetData></worksheet>'),
+  })
+  await openEditor(page)
+  const button = (name: string) => page.getByRole('button',{name,exact:true})
+  const dialog = page.getByRole('dialog',{name:'Import vendors'})
+  await button('Vendors').click()
+  await button('Import vendors').click()
+  await dialog.locator('input[type=file]').setInputFiles({name:'orders.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(book)})
+  await expect(dialog).toContainText('First worksheet')
+  await button('Match columns').click()
+  await dialog.getByRole('checkbox',{name:/Reservation/}).check()
+  await button('Review vendors').click()
+  await expect(dialog.getByLabel('Tier row 1')).toHaveValue('Premium')
+  await expect(dialog.getByLabel('Quantity row 1')).toHaveValue('2')
+  const saved = () => page.evaluate(() => JSON.stringify(localStorage))
+  expect(await saved()).not.toContain('North Cards')
+  await dialog.getByRole('checkbox',{name:/I checked/}).check()
+  await button('Apply import').click()
+  await button('View roster').click()
+  await expect.poll(saved).toContain('North Cards')
+  expect(await saved()).not.toMatch(/private-ref-557|unmapped-value/)
+  await openEditor(page)
+  await button('Vendors').click()
+  await button('Import vendors').click()
+  await dialog.locator('textarea').fill('Order ID,Company,Email,Item,Item Qty\nPRIVATE-REF-557,South Cards,south@example.com,Reservation,4')
+  await button('Match columns').click()
+  await dialog.getByRole('checkbox',{name:/Reservation/}).check()
+  await button('Review vendors').click()
+  await expect(dialog).toContainText('Duplicate skipped')
+  await expect(dialog).toContainText('Order matches North Cards')
+  await expect(button('Apply import')).toBeDisabled()
+  await button('Close import').click()
+  expect(await saved()).not.toContain('South Cards')
+})
+
+test('clearing a shared device removes drafts and assets only for the open workspace', async ({page}) => {
+  await openEditor(page)
+  const other = 'floorplanner:account-other:layout'
+  await page.evaluate(async key => {
+    localStorage.setItem(key,'other')
+    localStorage.setItem('floorplanner:e2e-floorplanner:layouts:orphan','private')
+    await new Promise<void>((resolve,reject) => {
+      const req = indexedDB.open('floorplanner-plan-drafts',1)
+      req.onupgradeneeded = () => req.result.createObjectStore('drafts')
+      req.onsuccess = () => {
+        const tx = req.result.transaction('drafts','readwrite')
+        tx.objectStore('drafts').put('review','e2e-floorplanner:current:new')
+        tx.objectStore('drafts').put('keep','account-other:current:new')
+        tx.oncomplete = () => {req.result.close();resolve()}
+        tx.onerror = () => reject(tx.error)
+      }
+    })
+  },other)
+  await page.getByRole('textbox',{name:'Floor plan title'}).fill('Shared device draft')
+  await expect.poll(()=>page.evaluate(()=>JSON.stringify(localStorage))).toContain('Shared device draft')
+  await page.getByRole('button',{name:'Project',exact:true}).click()
+  await page.getByRole('menuitem',{name:/Open saved show/}).click()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByRole('button',{name:'Clear this workspace from this device'}).click()
+  await expect(page).toHaveURL(/\/floorplanner$/)
+  expect(await page.evaluate(key=>localStorage.getItem(key),other)).toBe('other')
+  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain('floorplanner:e2e-floorplanner')
+  const keys = await page.evaluate(()=>new Promise<IDBValidKey[]>(resolve=>{
+    const req=indexedDB.open('floorplanner-plan-drafts',1)
+    req.onsuccess=()=>{
+      const read=req.result.transaction('drafts').objectStore('drafts').getAllKeys()
+      read.onsuccess=()=>{req.result.close();resolve(read.result)}
+    }
+  }))
+  expect(keys).toEqual(['account-other:current:new'])
+})
+
+test('an old tab covers an open preview until the original account is verified again', async ({page}) => {
+  let valid = true
+  await page.route('**/api/floorplanner/cloud-session',route => {
+    const matches = route.request().headers()['x-floorplanner-workspace'] === 'account-fixture'
+    return valid && matches ? route.fulfill({ json:{available:false,authenticated:false} }) :
+      route.fulfill({status:401,json:{error:'Sign in again'}})
+  })
+  await openEditor(page, '/floorplanner/test-workspace?privacy=1')
+  const button = (name: string) => page.getByRole('button',{name,exact:true})
+  await button('Vendors').click()
+  await button('Import vendors').click()
+  const dialog = page.getByRole('dialog',{name:'Import vendors'})
+  await dialog.locator('textarea').fill('Company,Quantity\nCards,2')
+  await button('Match columns').click()
+  await button('Review vendors').click()
+  await expect(dialog.getByLabel('Public name row 1')).toHaveValue('Cards')
+  valid = false
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})))
+  const cover = page.getByRole('dialog',{name:'Check planner access'})
+  await expect(cover).toContainText('Planner hidden')
+  await page.keyboard.press('Escape')
+  await expect(cover).toBeVisible()
+  await expect(dialog).toBeHidden()
+  valid = true
+  await button('Retry').click()
+  await expect(cover).toBeHidden()
+  await expect(dialog.getByLabel('Public name row 1')).toHaveValue('Cards')
+})

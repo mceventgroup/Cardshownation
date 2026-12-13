@@ -1,10 +1,11 @@
+import { staffDraftNamespace } from "@floorplanner/lib/runtime";
 import { requireModeratorSession } from "@/lib/moderator-auth";
 import { FloorplanEditorPage } from "@/app/floorplanner/editor-page";
 
 export const dynamic = "force-dynamic";
 
 export default async function ModeratorFloorplannerPage() {
-  await requireModeratorSession("/moderator/floorplanner");
+  const session = await requireModeratorSession("/moderator/floorplanner");
   const hasDatabaseUrl = Boolean(process.env.DATABASE_URL?.trim());
   const hasCloudSessionSecret =
     (process.env.FLOORPLANNER_SESSION_SECRET?.trim().length ?? 0) >= 32;
@@ -24,7 +25,7 @@ export default async function ModeratorFloorplannerPage() {
         }}
         cloudBasePath="/api/floorplanner"
         showLabel="Moderator Workspace"
-        storageNamespace="moderator"
+        storageNamespace={staffDraftNamespace("moderator", session.user.id)}
       />
     </div>
   );

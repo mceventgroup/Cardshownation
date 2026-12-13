@@ -12,7 +12,7 @@ import {
 } from '@floorplanner/store/index'
 import { createTableId } from '@floorplanner/lib/id'
 import { getNextLabelNumberForRoom } from '@floorplanner/lib/labels'
-import { buildAllSectionRenumberChanges, formatDisplayId } from '@floorplanner/domain/room-numbering'
+import { formatDisplayId } from '@floorplanner/domain/room-numbering'
 import type { TableId, TableObject } from '@floorplanner/domain/types'
 
 /** Clipboard entry — stores the table template for pasting. */
@@ -20,6 +20,7 @@ interface ClipboardEntry {
   width: number
   height: number
   rotation: number
+  premium: boolean
   shape: TableObject['shape']
   rowId: TableObject['rowId']
   sectionId: TableObject['sectionId']
@@ -85,6 +86,7 @@ export function useKeyboardShortcuts() {
           height: t.height,
           rotation: t.rotation,
           shape: t.shape,
+          premium: t.premium,
           rowId: t.rowId,
           sectionId: t.sectionId,
           dx: t.x - minX,
@@ -133,7 +135,7 @@ export function useKeyboardShortcuts() {
               rowId: null,
               sectionId: entry.sectionId,
               order: 0,
-              premium: false,
+              premium: entry.premium,
             },
             timestamp: Date.now(),
           })
@@ -155,39 +157,14 @@ export function useKeyboardShortcuts() {
           const deletedIds = new Set(tablesToDelete.map(t => t.id))
           const affectedAssignments = Object.values(vendorAssignments)
             .filter(a => deletedIds.has(a.tableId))
-          dispatch({
+          const applied = dispatch({
             type: 'DELETE_TABLES',
             tables: tablesToDelete,
             affectedAssignments,
             timestamp: Date.now(),
           })
-          clearSelected()
-
-          // Auto-renumber all remaining tables to close gaps
-          const currentState = useEditorStore.getState()
-          const remaining = Object.values(currentState.tables)
-          if (remaining.length > 0) {
-            const changes = buildAllSectionRenumberChanges(
-              currentState.tables,
-              currentState.sections,
-              currentState.room,
-              'cw',
-            ).filter(change => (
-              change.prev.label !== change.next.label ||
-              change.prev.labelOverridden !== change.next.labelOverridden ||
-              change.prev.displayId !== change.next.displayId ||
-              change.prev.tableNumber !== change.next.tableNumber
-            ))
-            if (changes.length > 0) {
-              dispatch({
-                type: 'RENUMBER',
-                scope: 'layout',
-                scopeId: null,
-                changes,
-                timestamp: Date.now(),
-              })
-            }
-          }
+          // The store already renumbers as part of this undoable deletion.
+          if (applied) clearSelected()
         }
         return
       }

@@ -88,7 +88,7 @@ export type FloorplanEditorPageProps = {
 
 export function FloorplanEditorPage(props: FloorplanEditorPageProps) {
   return (
-    <FloorplannerErrorBoundary>
+    <FloorplannerErrorBoundary key={props.storageNamespace}>
       <EditorShell {...props} />
     </FloorplannerErrorBoundary>
   );

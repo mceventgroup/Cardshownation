@@ -42,7 +42,6 @@ import type {
   Point,
   VendorAssignment,
   Vendor,
-  VendorId,
   LayoutSettings,
 } from './types'
 
@@ -272,20 +271,13 @@ export interface BatchAssignVendorsCommand extends CommandBase {
 
 /**
  * Apply an import session. One undo step for the entire batch.
- * replacedAssignments: assignments that existed before and were overwritten.
- * createdAssignments: new assignments created by this import.
- * Undo removes createdAssignments and restores replacedAssignments.
+ * Imports are additive only. Existing bookings are never changed on apply or undo.
  */
 export interface ApplyImportCommand extends CommandBase {
   readonly type: 'APPLY_IMPORT'
   readonly importSessionId: ImportSessionId
   readonly createdVendors: ReadonlyArray<Vendor>
-  readonly replacedAssignments: ReadonlyArray<VendorAssignment>
   readonly createdAssignments: ReadonlyArray<VendorAssignment>
-  readonly vendorTableCountDeltas: ReadonlyArray<{
-    vendorId: VendorId
-    delta: number
-  }>
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -375,7 +367,14 @@ export interface UpdateMeasurementsCommand extends CommandBase {
   readonly next: Record<string, Measurement>
 }
 
+export interface RemoveVendorsCommand extends CommandBase {
+  readonly type: 'REMOVE_VENDORS'
+  readonly vendors: readonly Vendor[]
+  readonly assignments: readonly VendorAssignment[]
+}
+
 export type LayoutCommand =
+  | RemoveVendorsCommand
   | UpdateMeasurementsCommand
   | PlaceTableCommand
   | PlaceTablesCommand

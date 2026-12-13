@@ -1,3 +1,4 @@
+import { staffDraftNamespace } from "@floorplanner/lib/runtime";
 import type { Metadata } from "next";
 import { getLatestShowFloorplan } from "@/lib/floorplans";
 import { requirePromoterFloorplanAccess } from "@/lib/floorplan-auth";
@@ -29,7 +30,7 @@ export default async function PromoterShowFloorplanPage({
         cloudBasePath={`/api/floorplanner/shows/${showId}`}
         initialCloudLayout={initialCloudLayout}
         showLabel={access.show.title}
-        storageNamespace={`show-${showId}`}
+        storageNamespace={staffDraftNamespace("promoter", access.actorUserId, showId)}
       />
     </div>
   );

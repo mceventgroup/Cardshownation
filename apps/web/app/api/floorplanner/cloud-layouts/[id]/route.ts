@@ -1,3 +1,4 @@
+import { matchesWorkspace } from "@floorplanner/lib/runtime";
 import { NextRequest, NextResponse } from "next/server";
 import {
   deleteCloudLayout,
@@ -30,7 +31,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   const session = await getFloorplannerWorkspaceSession();
-  if (!session) {
+  if (!session || !matchesWorkspace(request.headers, session.user.id, session.role.toLowerCase())) {
     return unauthorizedResponse();
   }
 
@@ -61,7 +62,7 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> },
 ) {
   const session = await getFloorplannerWorkspaceSession();
-  if (!session) {
+  if (!session || !matchesWorkspace(request.headers, session.user.id, session.role.toLowerCase())) {
     return unauthorizedResponse();
   }
 

@@ -1,29 +1,26 @@
 'use client'
 
-import { useState, useRef, useEffect, useCallback } from 'react'
+import Papa from 'papaparse'
+import { useEffect, useRef, useState } from 'react'
 import { useEditorStore } from '@floorplanner/store/index'
-import type { FieldMapping, ConflictResolution } from '@floorplanner/domain/document'
-import { csvImportModule } from '@floorplanner/domain/csv-import.impl'
+import { csvImportModule, canCreateUnplaced, expandTableNumbers } from '@floorplanner/domain/csv-import.impl'
+import type { FieldMapping } from '@floorplanner/domain/document'
+import type { ParsedCSV } from '@floorplanner/domain/csv-import'
+import {
+  convertOrders, detectSource, downloadCSV, fields, filters, fingerprintOrders, plannerCSV, previewSource, sheetToCsv, template, valueOf,
+  type OrderLine, type SourceMapping,
+} from '@floorplanner/domain/vendor-converter'
+import { Check, Download, FileUp, X } from 'lucide-react'
 
-interface Props {
-  onClose: () => void
-}
-
-const FIELD_LABELS: Record<keyof FieldMapping, string> = {
-  tableNumber: 'Table Number',
-  vendorName: 'First Name',
-  vendorLastName: 'Last Name',
-  companyName: 'Company (Billing)',
-  email: 'Email',
-  vendorCategory: 'Category',
-  quantity: 'Quantity',
-  tableSize: 'Table Size',
-  inventory: 'Inventory',
-  color: 'Color',
-  notes: 'Notes',
-  paymentStatus: 'Payment Status',
-  section: 'Section',
-}
+const input = 'min-w-0 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm font-normal text-slate-900 focus:border-blue-600'
+const button = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50'
+const primary = 'rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50'
+const pageSize = 25
+const labels = { ...fields, ...filters, vendorName: 'First or full name', companyName: 'Public company', vendorCategory: 'Tier or category', quantity: 'Table quantity', notes: 'Staff notes' }
+const mainKeys: (keyof SourceMapping)[] = ['companyName','vendorName','vendorLastName','email','quantity','vendorCategory','paymentStatus','tableNumber','product','event','order','status']
+const otherKeys = (Object.keys(labels) as (keyof SourceMapping)[]).filter(k => !mainKeys.includes(k))
+const unique = (items: string[]) => [...new Set(items.filter(Boolean))]
+const empty: ParsedCSV = { rows: [], headers: [], rowCount: 0, parseErrors: [] }
 
 const STRUCTURED_IMPORT_COLUMNS: Array<{ key: keyof FieldMapping; placeholder: string }> = [
   { key: 'tableNumber', placeholder: '1-2' },
@@ -68,105 +65,85 @@ function csvEscape(value: string): string {
 }
 
 function structuredRowsToCsv(rows: StructuredImportRow[]): string {
-  const nonEmptyRows = rows.filter(row =>
+  const nonEmptyRows = rows.map(r => ({...r})).filter(row =>
     STRUCTURED_IMPORT_COLUMNS.some(col => row[col.key].trim() !== ''),
   )
   if (nonEmptyRows.length === 0) return ''
 
-  const header = STRUCTURED_IMPORT_COLUMNS.map(col => FIELD_LABELS[col.key]).join(',')
+  for (const row of nonEmptyRows) {
+    if (!row.quantity && row.tableNumber) row.quantity = String(expandTableNumbers(row.tableNumber).length)
+  }
+  const header = STRUCTURED_IMPORT_COLUMNS.map(col => fields[col.key]).join(',')
   const body = nonEmptyRows.map(row =>
     STRUCTURED_IMPORT_COLUMNS.map(col => csvEscape(row[col.key])).join(','),
   )
   return [header, ...body].join('\n')
 }
 
-function parseStructuredPaste(text: string): StructuredImportRow[] {
-  const lines = text
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .split('\n')
-    .map(line => line.trimEnd())
-    .filter(Boolean)
-
-  return lines.map(line => {
-    const parts = line.split('\t')
-    const row = createEmptyStructuredRow()
-    STRUCTURED_IMPORT_COLUMNS.forEach((col, idx) => {
-      row[col.key] = parts[idx] ?? ''
-    })
-    return row
-  })
-}
-
-export default function ImportModal({ onClose }: Props) {
-  const darkFieldClassName =
-    'bg-gray-800 border border-gray-600 rounded text-gray-100 placeholder:text-gray-400 focus:outline-none focus:border-blue-500'
-  const darkGridFieldClassName =
-    'bg-gray-900 border border-gray-700 rounded px-2 py-1 text-xs text-gray-100 placeholder:text-gray-500 focus:outline-none focus:border-blue-500'
-  const importSession = useEditorStore(s => s.importSession)
-  const startImport = useEditorStore(s => s.startImportSession)
-  const updateMapping = useEditorStore(s => s.updateImportMapping)
-  const resolveConflict = useEditorStore(s => s.resolveImportConflict)
-  const applyImport = useEditorStore(s => s.applyImport)
-  const cancelImport = useEditorStore(s => s.cancelImport)
-
-  const [step, setStep] = useState<1 | 2 | 3>(1)
-  const [inputMode, setInputMode] = useState<'raw' | 'structured'>('raw')
-  const [csvText, setCsvText] = useState('')
-  const [parseError, setParseError] = useState('')
-  const [parseWarnings, setParseWarnings] = useState<string[]>([])
-  const [structuredRows, setStructuredRows] = useState<StructuredImportRow[]>(
-    () => Array.from({ length: 8 }, () => createEmptyStructuredRow()),
-  )
-  const fileRef = useRef<HTMLInputElement>(null)
-
-  const handleClose = useCallback(() => {
-    cancelImport()
-    onClose()
-  }, [cancelImport, onClose])
-
+export default function ImportModal({ onClose }: { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const file = useRef<HTMLInputElement>(null)
+  const session = useEditorStore(s => s.importSession)
+  const tables = useEditorStore(s => s.tables)
+  const assignments = useEditorStore(s => s.vendorAssignments)
+  const rosterSize = useEditorStore(s => Object.keys(s.vendors).length)
+  const show = useEditorStore(s => s.settings.eventName)
+  const generation = useEditorStore(s => s.documentGeneration)
+  const [opened] = useState(generation)
+  const [step, setStep] = useState(1)
+  const [error, setError] = useState('')
+  const [mode, setMode] = useState<'file' | 'grid'>('file')
+  const [text, setText] = useState('')
+  const [filename, setFilename] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [structuredRows, setStructuredRows] = useState<StructuredImportRow[]>(() => Array.from({ length: 5 }, createEmptyStructuredRow))
+  const [source, setSource] = useState(empty)
+  const [mapping, setMapping] = useState(() => detectSource([]).mapping)
+  const [event, setEvent] = useState('')
+  const [products, setProducts] = useState(new Set<string>())
+  const [inherit, setInherit] = useState(false)
+  const [oneEach, setOneEach] = useState(false)
+  const [useLabels, setUseLabels] = useState(false)
+  const [size, setSize] = useState('')
+  const [lines, setLines] = useState<OrderLine[]>([])
+  const [page, setPage] = useState(0)
+  const [confirmed, setConfirmed] = useState(false)
+  const [issuesOnly, setIssuesOnly] = useState(false)
+  const [result, setResult] = useState('')
+  const cancel = useEditorStore(s => s.cancelImport)
   useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') handleClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleClose])
+    const el = dialog.current!
+    el.showModal()
+    return () => { el.close(); cancel() }
+  }, [cancel])
+  useEffect(() => { if (generation !== opened) onClose() }, [generation, opened, onClose])
+  if (generation !== opened) return null
 
-  const MAX_FILE_SIZE = 10 * 1024 * 1024
-
-  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (!file) return
-    if (file.size > MAX_FILE_SIZE) {
-      setParseError('File is too large (max 10 MB).')
-      e.target.value = ''
-      return
+  async function readFile(f: File) {
+    setError('')
+    setText('')
+    setFilename('')
+    if (f.size > 10485760) return setError('Choose a file up to 10 MB.')
+    setLoading(true)
+    const workbook = /\.xlsx$/i.test(f.name)
+    try {
+      let value: string
+      if (workbook) {
+        const { readSheet } = await import('read-excel-file/browser')
+        const rows = await readSheet(f, 1, { parseNumber: n => n })
+        value = sheetToCsv(rows)
+      } else {
+        value = new TextDecoder('utf-8', {fatal:true}).decode(await f.arrayBuffer())
+      }
+      if (!value.trim()) throw new Error()
+      setText(value)
+      setFilename(f.name + (workbook ? ' · First worksheet' : ''))
+    } catch (error) {
+      setError(workbook ? (error instanceof Error && error.message.startsWith('Filter the worksheet') ? error.message
+        : 'Cannot read this workbook. Use an unlocked .xlsx file with orders on the first sheet, or export a CSV.')
+        : 'Choose a nonempty CSV or TSV saved as UTF-8.')
     }
-    const reader = new FileReader()
-    reader.onload = ev => {
-      setInputMode('raw')
-      setCsvText((ev.target?.result as string) ?? '')
-    }
-    reader.readAsText(file)
-  }
-
-  function handleParse() {
-    const sourceText = inputMode === 'structured'
-      ? structuredRowsToCsv(structuredRows)
-      : csvText
-
-    if (!sourceText.trim()) {
-      setParseError(inputMode === 'structured'
-        ? 'Paste spreadsheet rows or type into the grid before continuing.'
-        : 'Paste CSV content or choose a file.')
-      return
-    }
-    setParseError('')
-    const preParsed = csvImportModule.parseCSV(sourceText)
-    setParseWarnings(preParsed.parseErrors)
-    startImport(sourceText)
-    setStep(2)
+    finally { setLoading(false) }
   }
 
   function handleStructuredCellChange(rowIndex: number, field: keyof FieldMapping, value: string) {
@@ -187,8 +164,15 @@ export default function ImportModal({ onClose }: Props) {
     if (!text.includes('\t') && !text.includes('\n')) return
 
     e.preventDefault()
-    const pastedRows = parseStructuredPaste(text)
+    const parsed = Papa.parse<string[]>(text, { delimiter: '\t', skipEmptyLines: 'greedy' })
+    if (parsed.errors.length) return setError('Check the quotes in your pasted rows.')
+    const pastedRows = parsed.data
+    if (pastedRows.some(r => r.length + colIndex > STRUCTURED_IMPORT_COLUMNS.length)) {
+      return setError('Those columns do not fit. Use File or paste to match your column headers.')
+    }
+    setError('')
     if (pastedRows.length === 0) return
+    if (rowIndex + pastedRows.length > 500) return setError('Use the file or paste tab for more than 500 grid rows.')
 
     setStructuredRows(current => {
       const next = [...current]
@@ -199,11 +183,8 @@ export default function ImportModal({ onClose }: Props) {
         const targetIndex = rowIndex + pastedRowIndex
         const merged = { ...next[targetIndex] }
 
-        STRUCTURED_IMPORT_COLUMNS.forEach((col, pastedColIndex) => {
-          const targetColIndex = colIndex + pastedColIndex
-          if (targetColIndex >= STRUCTURED_IMPORT_COLUMNS.length) return
-          const targetKey = STRUCTURED_IMPORT_COLUMNS[targetColIndex].key
-          merged[targetKey] = pastedRow[col.key]
+        pastedRow.forEach((value, offset) => {
+          merged[STRUCTURED_IMPORT_COLUMNS[colIndex + offset].key] = value
         })
 
         next[targetIndex] = merged
@@ -213,312 +194,310 @@ export default function ImportModal({ onClose }: Props) {
     })
   }
 
-  function handleMappingChange(field: keyof FieldMapping, value: string) {
-    if (!importSession) return
-    const mapping = { ...importSession.fieldMapping, [field]: value || null }
-    updateMapping(mapping)
+  function parse() {
+    const parsed = csvImportModule.parseCSV(mode === 'file' ? text : structuredRowsToCsv(structuredRows))
+    if (parsed.parseErrors.length || !parsed.rowCount) return setError(parsed.parseErrors[0] || 'Enter at least one vendor below the header.')
+    const detected = detectSource(parsed.headers)
+    const events = unique(parsed.rows.map(r => valueOf(r,detected.mapping.event)))
+    setEvent(events.length === 1 ? events[0] : '')
+    setSource(parsed)
+    setMapping(detected.mapping)
+    setUseLabels(Boolean(detected.mapping.tableNumber))
+    setSize('')
+    setInherit(detected.shopify)
+    setProducts(new Set())
+    setOneEach(false)
+    setError('')
+    setStep(2)
   }
 
-  function handleResolve(rowIndex: number, resolution: ConflictResolution) {
-    resolveConflict(rowIndex, resolution)
+  function stage(next: OrderLine[]) {
+    setLines(next)
+    setError('')
+    setConfirmed(false)
+    const {parsed, mapping: normalized} = previewSource(next)
+    useEditorStore.getState().startImportSession(parsed, normalized)
+  }
+  async function review() {
+    const effective = { ...mapping, tableNumber: useLabels ? mapping.tableNumber : null }
+    const used = Object.values(effective).filter(Boolean)
+    if (new Set(used).size !== used.length) return setError('Match each source column only once.')
+    if (!mapping.companyName && !mapping.vendorName) return setError('Match the company or contact name.')
+    if (!mapping.quantity && !effective.tableNumber && !oneEach) return setError('Match the quantity or confirm one table per row.')
+    if (mapping.event && !event) return setError('Select the show you want to import.')
+    if (mapping.product && !products.size) return setError('Select at least one table product.')
+    const next = convertOrders(source, effective, { event, products, inherit, oneEach, size })
+    if (!next.length) return setError('No orders match. Check the event and products.')
+    setLoading(true)
+    try {
+      const prepared = await fingerprintOrders(next, detectSource(source.headers).provider)
+      if (!dialog.current?.open || useEditorStore.getState().documentGeneration !== opened) return
+      stage(prepared)
+      setIssuesOnly(false)
+      setPage(0)
+      setStep(3)
+    } catch {
+      setError('Order matching could not run. Open the planner over HTTPS and try again.')
+    } finally {
+      setLoading(false)
+    }
+  }
+  const summary = session?.conflictSummary
+  const accepted = session?.rows.filter(row => row.status === 'valid' || row.conflict?.resolution === 'create-unplaced') ?? []
+  const total = accepted.reduce((sum,r) => sum + r.mapped.quantity, 0)
+  const premium = accepted.reduce((sum,r) => sum + (r.mapped.vendorCategory?.toLowerCase() === 'premium' ? r.mapped.quantity : 0),0)
+  const placed = accepted.reduce((sum,r) => sum + (r.targetIds?.length ?? 0),0)
+  const occupied = new Set(Object.values(assignments).map(a => a.tableId))
+  const open = Object.values(tables).filter(t => !occupied.has(t.id))
+  const openPremium = open.filter(t => t.premium).length
+  const standardShort = Math.max(0, total - premium - (open.length - openPremium))
+  const premiumShort = Math.max(0, premium - openPremium)
+  const duplicateCount = session?.rows.filter(r => r.conflict?.type === 'duplicate-vendor').length ?? 0
+  const shortfall = [standardShort && (standardShort + ' standard'), premiumShort && (premiumShort + ' premium')].filter(Boolean).join(' and ')
+  const tooMany = total > 5000 || rosterSize + accepted.length > 5000
+  const canApply = Boolean(!tooMany && session && confirmed && csvImportModule.isReadyToApply(session))
+  function apply() {
+    if (!canApply || !useEditorStore.getState().applyImport()) {
+      setConfirmed(false)
+      return setError('The floor plan changed. Review the updated rows before applying.')
+    }
+    setLines([])
+    setSource(empty)
+    setText('')
+    setStructuredRows([])
+    setResult(`${accepted.length} vendors added · ${total} tables requested · ${placed} placed · ${total - placed} still needed`)
+    setStep(4)
   }
 
-  function handleApply() {
-    applyImport()
-    onClose()
+  const events = unique(source.rows.map(r => valueOf(r,mapping.event)))
+  const groups = new Map<string,number>()
+  if (step === 2 && mapping.product) for (const r of source.rows) {
+    if (mapping.event && (!event || valueOf(r,mapping.event) !== event)) continue
+    const name = valueOf(r,mapping.product)
+    groups.set(name,(groups.get(name) ?? 0) + 1)
   }
-
-  const headers = importSession?.rows[0]
-    ? Object.keys(importSession.rows[0].rawData)
-    : []
-
-  const summary = importSession?.conflictSummary
-  const canApply = importSession
-    ? importSession.conflictSummary.conflictRows === 0 &&
-      importSession.conflictSummary.validRows > 0
-    : false
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="bg-gray-900 border border-gray-700 rounded-lg shadow-xl w-full max-w-5xl max-h-[90vh] flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-700">
-          <h2 className="text-white font-semibold text-base">Import Vendors</h2>
-          <button onClick={handleClose} className="text-gray-400 hover:text-white text-xl leading-none">&times;</button>
-        </div>
-
-        <div className="flex gap-0 border-b border-gray-700 text-xs">
-          {(['Upload', 'Map Fields', 'Review & Apply'] as const).map((label, i) => (
-            <div
-              key={label}
-              className={`px-5 py-2 border-b-2 ${step === i + 1 ? 'border-blue-500 text-blue-400' : 'border-transparent text-gray-500'}`}
-            >
-              {i + 1}. {label}
-            </div>
-          ))}
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-5">
-          {step === 1 && (
-            <div className="flex flex-col gap-4">
-              <p className="text-gray-400 text-sm">
-                Paste from a spreadsheet, upload a .csv file, or type data below.
-                This importer supports first name, last name, company, category, inventory, and quantity.
-                Table numbers are optional.
-              </p>
-
-              <div className="flex gap-2 text-sm">
-                <button
-                  onClick={() => setInputMode('raw')}
-                  className={`px-3 py-1.5 rounded ${inputMode === 'raw' ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-300 hover:bg-gray-700'}`}
-                >
-                  Raw CSV / TSV
-                </button>
-                <button
-                  onClick={() => setInputMode('structured')}
-                  className={`px-3 py-1.5 rounded ${inputMode === 'structured' ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-300 hover:bg-gray-700'}`}
-                >
-                  Spreadsheet View
-                </button>
-              </div>
-
-              {inputMode === 'raw' ? (
-                <>
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={() => fileRef.current?.click()}
-                      className="px-3 py-1.5 bg-gray-700 hover:bg-gray-600 text-white text-sm rounded"
-                    >
-                      Choose File
-                    </button>
-                    <span className="text-gray-500 text-sm">or paste below</span>
-                    <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={handleFileChange} />
-                  </div>
-
-                  <textarea
-                    value={csvText}
-                    onChange={e => setCsvText(e.target.value)}
-                    placeholder={'Paste tab-separated data or CSV:\n\nFirst Name\tLast Name\tCompany (Billing)\tCategory\tQuantity\nAaron\tMursch\tSenpai Nation\tPremium\t1\nAlex\tSeyler\t\tPremium\t2\n\nOr with table assignments:\nTable #,First Name,Last Name,Company,Quantity\n1-2,Jane,Doe,Card Castle,2'}
-                    className={`w-full h-48 text-xs font-mono p-3 resize-none ${darkFieldClassName}`}
-                  />
-                </>
-              ) : (
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="text-xs text-gray-400">
-                      Paste directly from Excel or Google Sheets into the grid. Columns stay aligned with the importer fields.
-                    </p>
-                    <div className="flex gap-2">
-                      <button
-                        onClick={() => setStructuredRows(rows => [...rows, createEmptyStructuredRow(), createEmptyStructuredRow()])}
-                        className="px-3 py-1.5 bg-gray-700 hover:bg-gray-600 text-white text-xs rounded"
-                      >
-                        Add Rows
-                      </button>
-                      <button
-                        onClick={() => setStructuredRows(Array.from({ length: 8 }, () => createEmptyStructuredRow()))}
-                        className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs rounded"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="overflow-auto border border-gray-700 rounded">
-                    <table className="min-w-full text-xs text-gray-200">
-                      <thead className="bg-gray-800">
-                        <tr>
-                          <th className="px-2 py-2 text-left text-gray-500 w-10">#</th>
-                          {STRUCTURED_IMPORT_COLUMNS.map(col => (
-                            <th key={col.key} className="px-2 py-2 text-left text-gray-400 whitespace-nowrap">
-                              {FIELD_LABELS[col.key]}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody onPaste={handleStructuredPaste}>
-                        {structuredRows.map((row, rowIndex) => (
-                          <tr key={rowIndex} className="border-t border-gray-800">
-                            <td className="px-2 py-1 text-gray-500 align-top">{rowIndex + 1}</td>
-                            {STRUCTURED_IMPORT_COLUMNS.map((col, colIndex) => (
-                              <td key={col.key} className="p-1">
-                                <input
-                                  data-row-index={rowIndex}
-                                  data-col-index={colIndex}
-                                  value={row[col.key]}
-                                  onChange={e => handleStructuredCellChange(rowIndex, col.key, e.target.value)}
-                                  placeholder={col.placeholder}
-                                  className={`w-36 ${darkGridFieldClassName}`}
-                                />
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {parseError && <p className="text-red-400 text-sm">{parseError}</p>}
-            </div>
-          )}
-
-          {step === 2 && importSession && (
-            <div className="flex flex-col gap-4">
-              <p className="text-gray-400 text-sm">
-                Match your CSV columns to the expected fields. Map either a person name, a company, or both. Quantity defaults to 1 if omitted.
-              </p>
-              <div className="grid grid-cols-2 gap-x-8 gap-y-3">
-                {(Object.keys(FIELD_LABELS) as Array<keyof FieldMapping>).map(field => (
-                  <div key={field} className="flex flex-col gap-1">
-                    <label className="text-gray-400 text-xs">{FIELD_LABELS[field]}</label>
-                    <select
-                      value={importSession.fieldMapping[field] ?? ''}
-                      onChange={e => handleMappingChange(field, e.target.value)}
-                      className={`text-sm px-2 py-1 ${darkFieldClassName}`}
-                    >
-                      <option value="">(not mapped)</option>
-                      {headers.map(h => (
-                        <option key={h} value={h}>{h}</option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
-              </div>
-
-              <div className="bg-gray-800 rounded p-3 text-sm text-gray-400">
-                <span className="text-white">{importSession.rows.length}</span> rows parsed
-                {importSession.rows[0] && <> - columns: {headers.join(', ')}</>}
-              </div>
-              {parseWarnings.length > 0 && (
-                <div className="bg-yellow-900/30 border border-yellow-700/50 rounded p-3 text-sm">
-                  <p className="text-yellow-400 font-medium text-xs mb-1">Parse warnings ({parseWarnings.length})</p>
-                  <ul className="text-yellow-300/80 text-xs space-y-0.5 max-h-24 overflow-y-auto">
-                    {parseWarnings.map((w, i) => <li key={i}>{w}</li>)}
-                  </ul>
-                </div>
-              )}
-              {parseError && <p className="text-red-400 text-sm">{parseError}</p>}
-            </div>
-          )}
-
-          {step === 3 && importSession && (
-            <div className="flex flex-col gap-4">
-              {summary && (
-                <div className="flex gap-4 text-sm bg-gray-800 rounded p-3">
-                  <span><span className="text-green-400 font-semibold">{summary.validRows}</span> <span className="text-gray-400">will apply</span></span>
-                  <span><span className="text-yellow-400 font-semibold">{summary.conflictRows}</span> <span className="text-gray-400">unresolved</span></span>
-                  <span><span className="text-gray-500 font-semibold">{summary.skippedRows}</span> <span className="text-gray-400">skipped</span></span>
-                </div>
-              )}
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-gray-300">
-                  <thead>
-                    <tr className="text-gray-500 border-b border-gray-700">
-                      <th className="text-left py-1 pr-3 w-6">#</th>
-                      <th className="text-left py-1 pr-3">Table</th>
-                      <th className="text-left py-1 pr-3">Vendor</th>
-                      <th className="text-left py-1 pr-3">Qty</th>
-                      <th className="text-left py-1 pr-3">Category</th>
-                      <th className="text-left py-1 pr-3">Status</th>
-                      <th className="text-left py-1">Resolve</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {importSession.rows.map(row => {
-                      const isConflict = row.status === 'conflict' && row.conflict?.resolution == null
-                      return (
-                        <tr key={row.rowIndex} className="border-b border-gray-800">
-                          <td className="py-1 pr-3 text-gray-600">{row.rowIndex + 1}</td>
-                          <td className="py-1 pr-3">{row.mapped.tableNumber || <span className="text-red-400">-</span>}</td>
-                          <td className="py-1 pr-3">{row.mapped.vendorName || <span className="text-gray-600">-</span>}</td>
-                          <td className="py-1 pr-3">{row.mapped.quantity}</td>
-                          <td className="py-1 pr-3">{row.mapped.vendorCategory || <span className="text-gray-600">-</span>}</td>
-                          <td className="py-1 pr-3">
-                            {row.status === 'valid' && <span className="text-green-400">Valid</span>}
-                            {row.status === 'skipped' && <span className="text-gray-500">Skipped</span>}
-                            {row.status === 'applied' && <span className="text-blue-400">Applied</span>}
-                            {row.status === 'conflict' && (
-                              <span className={isConflict ? 'text-yellow-400' : 'text-gray-400'} title={row.conflict?.message ?? ''}>
-                                {isConflict ? `! ${row.conflict?.type}` : `OK ${row.conflict?.resolution}`}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-1">
-                            {row.status === 'conflict' && (
-                              <select
-                                value={row.conflict?.resolution ?? ''}
-                                onChange={e => handleResolve(row.rowIndex, e.target.value as ConflictResolution)}
-                                className={`text-xs px-1 py-0.5 ${darkFieldClassName}`}
-                              >
-                                <option value="">- choose -</option>
-                                {row.conflict?.type === 'already-assigned' && (
-                                  <option value="overwrite">Overwrite</option>
-                                )}
-                                {row.conflict?.type === 'table-not-found' && (
-                                  <option value="create-unplaced">Create vendor only</option>
-                                )}
-                                <option value="skip">Skip this row</option>
-                              </select>
-                            )}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center justify-between px-5 py-3 border-t border-gray-700">
-          <button onClick={handleClose} className="text-gray-400 hover:text-white text-sm">
-            Cancel
-          </button>
-          <div className="flex gap-2">
-            {step > 1 && (
-              <button
-                onClick={() => setStep(s => (s - 1) as 1 | 2 | 3)}
-                className="px-3 py-1.5 bg-gray-700 hover:bg-gray-600 text-white text-sm rounded"
-              >
-                Back
-              </button>
-            )}
-            {step < 3 && (
-              <button
-                onClick={() => {
-                  if (step === 1) {
-                    handleParse()
-                  } else {
-                    if (!importSession) return
-                    if (!importSession.fieldMapping.vendorName && !importSession.fieldMapping.companyName) {
-                      setParseError('Map at least "First Name" or "Company (Billing)" before continuing.')
-                      return
-                    }
-                    setParseError('')
-                    setStep(3)
-                  }
-                }}
-                disabled={step === 1 && !csvText.trim()}
-                className="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-sm rounded"
-              >
-                Next
-              </button>
-            )}
-            {step === 3 && (
-              <button
-                onClick={handleApply}
-                disabled={!canApply}
-                className="px-4 py-1.5 bg-green-600 hover:bg-green-500 disabled:opacity-40 text-white text-sm rounded"
-              >
-                Apply Import
-              </button>
-            )}
+  function column(k: keyof SourceMapping) {
+    return <label key={k} className="min-w-0 text-xs font-semibold text-slate-700">{labels[k]}
+      <select aria-label={labels[k]} className={input + ' mt-1'} value={mapping[k] || ''} onChange={e => {
+        setMapping({...mapping,[k]:e.target.value || null})
+        setError('')
+        if (k === 'product' || k === 'event') setProducts(new Set())
+        if (k === 'event') setEvent('')
+        if (k === 'quantity' || k === 'tableNumber') setOneEach(false)
+        if (k === 'order') setInherit(false)
+        if (k === 'tableNumber') setUseLabels(Boolean(e.target.value))
+      }}>
+        <option value="">Leave out</option>
+        {source.headers.map(h => <option key={h}>{h}</option>)}
+      </select>
+    </label>
+  }
+  let index = 0
+  const visible = lines.map((line,i) => ({ line, i, row: line.excluded ? undefined : session?.rows[index++] }))
+    .filter(({row,line}) => !issuesOnly || row?.conflict || line.excluded || !line.data.companyName.trim())
+  const lastPage = Math.max(0,Math.ceil(visible.length / pageSize) - 1)
+  const currentPage = Math.min(page,lastPage)
+  return <dialog ref={dialog} onCancel={onClose} aria-label="Import vendors"
+    className="fixed inset-0 m-auto max-h-[96dvh] w-[96vw] max-w-5xl overflow-hidden rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/50">
+    <div className="flex max-h-[94dvh] min-h-0 flex-col text-sm">
+      <header className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 px-4 py-3">
+        <h2 className="min-w-0 truncate text-base font-bold">Import vendors <span className="ml-2 text-sm font-normal text-slate-500">{show}</span></h2>
+        <button aria-label="Close import" onClick={onClose} className="rounded-lg p-2 hover:bg-slate-100"><X size={18}/></button>
+      </header>
+      {step < 4 && <ol className="grid shrink-0 grid-cols-3 border-b border-slate-200 bg-slate-50 text-center text-xs sm:text-sm">
+        {['Choose data','Match & filter','Review'].map((name,i) => <li key={name} aria-current={step === i+1 ? 'step' : undefined}
+          className={'border-b-2 py-2 font-semibold ' + (step === i+1 ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-transparent text-slate-500')}>{i+1}. {name}</li>)}
+      </ol>}
+      <div key={step} inert={loading && step === 2} className="min-h-0 space-y-4 overflow-auto overscroll-contain p-4 sm:p-5">
+        {step === 1 && <>
+          <div className="flex flex-wrap gap-2">
+            <button className={mode === 'file' ? primary : button} onClick={() => setMode('file')}>File or paste</button>
+            <button className={mode === 'grid' ? primary : button} onClick={() => setMode('grid')}>Spreadsheet view</button>
           </div>
-        </div>
+          {mode === 'file' ? <>
+            <div className="flex flex-wrap items-center gap-4 rounded-xl border border-dashed border-blue-300 bg-blue-50 p-4">
+              <button disabled={loading} className={primary + ' flex items-center gap-2'} onClick={() => file.current?.click()}><FileUp size={16}/>Choose file</button>
+              <input ref={file} type="file" accept=".csv,.tsv,.txt,.xlsx" hidden onChange={e => {
+                const f = e.target.files?.[0]
+                if (f) void readFile(f)
+                e.target.value = ''
+              }}/>
+              <div className="min-w-0 flex-1"><strong className="block truncate">{filename || 'Square, WooCommerce, Shopify or your own site'}</strong>
+                <p className="mt-1 text-xs text-slate-600">CSV, TSV or Excel (.xlsx, first worksheet) · 10 MB · 5,000 rows</p></div>
+            </div>
+            {filename ? <button className={button} onClick={() => {
+              setText('');setFilename('');setError('');setSource(empty);setLines([])
+            }}>Clear file</button> : <label className="block font-medium">Or paste rows with column headers
+              <textarea autoComplete="off" spellCheck={false} disabled={loading} value={text} onChange={e => {setError(''); setFilename(''); setText(e.target.value)}}
+                placeholder={'Company,Email,Quantity,Category\nRiver City Cards,river@example.com,2,Premium'}
+                className={input + ' mt-2 h-32 resize-y font-mono text-xs'} />
+            </label>}
+          </> : <div className="space-y-3">
+            <p>Type or paste rows in column order. Blank table numbers leave vendors unplaced. Enter the requested quantity.</p>
+            <div className="overflow-auto rounded-lg border border-slate-200"><table className="text-left text-xs">
+              <thead className="bg-slate-100"><tr>{STRUCTURED_IMPORT_COLUMNS.map(({key}) => <th key={key} className="p-2">{fields[key]}</th>)}</tr></thead>
+              <tbody onPaste={handleStructuredPaste}>{structuredRows.map((row,i) => <tr key={i}>{STRUCTURED_IMPORT_COLUMNS.map(({key,placeholder},j) =>
+                <td key={key} className="p-1"><input autoComplete="off" className={input + ' min-w-32'} aria-label={fields[key] + ' row ' + (i+1)} data-row-index={i} data-col-index={j}
+                  placeholder={placeholder} value={row[key]} onChange={e => handleStructuredCellChange(i,key,e.target.value)}/></td>)}</tr>)}</tbody>
+            </table></div>
+            <button className={button} onClick={() => setStructuredRows([...structuredRows,createEmptyStructuredRow()])}>Add row</button>
+          </div>}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <strong className="mr-2">CSV templates</strong>
+            <button className={button} onClick={() => downloadCSV('Vendor-Import.csv',[template])}>Place later</button>
+            <button className={button} onClick={() => downloadCSV('Vendor-Preassigned.csv',[[fields.tableNumber,...template]])}>Preassigned</button>
+            <button className={button} onClick={() => downloadCSV('Vendor-Example.csv',[template,['Avery','Lee','Prairie Cards','avery@example.com','2','Standard','8ft','Sports, TCG','','paid'],['Jordan','Diaz','River City','jordan@example.com','1','Premium','8ft','TCG','','partial']])}>Example</button>
+          </div>
+          <p className="text-xs text-slate-500">The file is processed on this device. Only approved vendor fields are added to the show. The planner saves a fingerprint to detect repeated orders. Raw order IDs and unused columns stay out of the plan.</p>
+        </>}
+        {step === 2 && <>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <strong>{detectSource(source.headers).provider} · {source.rowCount} records</strong>
+            <span className="text-xs text-slate-600">Use the item quantity. Order totals cannot tell you how many tables were booked.</span>
+          </div>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{mainKeys.map(column)}</div>
+          <details className="rounded-lg border border-slate-200 px-3 py-2">
+            <summary className="cursor-pointer font-medium">Size, inventory, notes, refunds and other fields</summary>
+            <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">{otherKeys.map(column)}
+              <label className="text-xs font-semibold">Default size when blank<select className={input + ' mt-1'} value={size} onChange={e => setSize(e.target.value)}>
+                <option value="">Leave blank</option><option>8ft</option><option>6ft</option><option>4ft</option></select></label>
+            </div>
+          </details>
+          {mapping.tableNumber && <label className="block"><input type="checkbox" checked={useLabels}
+            onChange={e => {setUseLabels(e.target.checked);setOneEach(false)}}/> Use table labels to place vendors. Leave unchecked to import the roster only.</label>}
+          {!mapping.quantity && <div className="rounded-lg bg-amber-50 p-3 text-amber-900">{useLabels && mapping.tableNumber
+            ? 'Quantity will come from table labels. Each row must have a label or a mapped quantity.'
+            : <label><input type="checkbox" checked={oneEach} onChange={e => setOneEach(e.target.checked)}/> No quantity matched. I confirm each selected row is one table.</label>}</div>}
+          {mapping.order && <label className="block"><input type="checkbox" checked={inherit} onChange={e => setInherit(e.target.checked)}/> Fill missing contact and payment fields only within a matching order ID</label>}
+          <section className="space-y-3 rounded-xl bg-slate-50 p-4">
+            {mapping.event ? <label className="block font-medium">Select one show<select className={input + ' mt-1'} value={event} onChange={e => {setEvent(e.target.value);setProducts(new Set());setError('')}}>
+              <option value="">Choose a show</option>{events.map(v => <option key={v}>{v}</option>)}
+            </select></label> : <p className="font-semibold">Use orders from one show only.</p>}
+            {mapping.product && (!mapping.event || event) && !groups.size && <p>No products match this show.</p>}
+            {mapping.product ? <>
+              <p className="text-sm">Select table reservations. Leave rentals, admission and later balance payments unchecked.</p>
+              <div className="grid max-h-52 gap-2 overflow-auto sm:grid-cols-2">
+                {[...groups].map(([name,n]) => <label key={name} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-2">
+                  <input type="checkbox" checked={products.has(name)} onChange={e => {
+                    const next = new Set(products)
+                    if (e.target.checked) next.add(name)
+                    else next.delete(name)
+                    setProducts(next)
+                    setError('')
+                  }}/><span className="min-w-0 flex-1 break-words">{name || 'No product name'}</span><strong>{n}</strong>
+                </label>)}
+              </div>
+            </> : <p>No product filter. Make sure the file contains only table reservations or match the item column above.</p>}
+          </section>
+        </>}
+        {step === 3 && <>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-6" aria-live="polite">
+            {[[accepted.length,'New vendors'],[total,'Requested'],[premium,'Premium'],[placed,'Placed'],[source.rowCount-lines.length+lines.filter(l=>l.excluded).length+(summary?.skippedRows || 0),'Excluded'],[summary?.conflictRows || 0,'Conflicts']].map(([value,label]) =>
+              <div key={label} className="rounded-xl bg-slate-100 px-3 py-2"><strong className="block text-xl text-blue-800">{value}</strong><span className="text-xs text-slate-600">{label}</span></div>)}
+          </div>
+          <div className="space-y-1 text-xs">
+            <p className="font-semibold text-slate-700">{total - premium} standard · {total - placed} to place later · {duplicateCount} {duplicateCount === 1 ? 'duplicate' : 'duplicates'} skipped</p>
+            {Boolean(premiumShort || standardShort) && <p className="rounded-lg bg-amber-50 p-2 text-amber-900">
+              Open tables fall short by {shortfall}. You can still add the vendors and place them later.
+            </p>}
+          </div>
+          <p className="text-xs text-slate-600">{event && <strong>{event} · </strong>}{source.rowCount - lines.length} filtered out by show or product. The planner skips matching orders, emails and public names. Check repeat bookings before applying. Edits reset conflict choices.</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label><input type="checkbox" checked={issuesOnly} onChange={e => { setIssuesOnly(e.target.checked); setPage(0) }}/> Conflicts, exclusions and personal names</label>
+            {lastPage > 0 && <div className="flex items-center gap-2">
+              <button className={button} disabled={!currentPage} onClick={() => setPage(currentPage-1)}>Previous</button>
+              <span>{currentPage+1} / {lastPage+1}</span>
+              <button className={button} disabled={currentPage === lastPage} onClick={() => setPage(currentPage+1)}>Next page</button>
+            </div>}
+          </div>
+          {!visible.length && <p>No rows match this filter.</p>}
+          <div className="divide-y divide-slate-200">
+            {visible.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(({line,i,row}) => {
+              const {data, record} = line
+              const conflict = row?.conflict
+              const skipped = row?.status === 'skipped'
+              function update(changes: Partial<OrderLine['data']>) {
+                stage(lines.map((item,j) => j === i ? {...item,data:{...item.data,...changes}} : item))
+              }
+              return <div key={record} className="py-3 text-xs">
+                <div className="grid grid-cols-2 items-start gap-2 sm:grid-cols-[1fr_2fr_0.7fr_1fr_1fr_1.5fr]">
+                  <div className="min-w-0 break-words">
+                    <label className="flex items-center gap-2 py-1 font-semibold"><input type="checkbox" aria-label={'Include record '+record} checked={!line.excluded && !skipped} disabled={!!line.blocked || skipped}
+                      onChange={e => stage(lines.map((item,j) => i === j ? {...item,excluded:!e.target.checked} : item))}/>Row {record}</label>
+                    <span className="text-slate-500">{[line.order,line.product,line.variation,line.status].filter(Boolean).join(' · ')}</span>
+                  </div>
+                  <label className="min-w-0">Public name
+                    <input autoComplete="off" aria-label={'Public name row '+record} className={input} value={data.companyName} disabled={line.excluded}
+                      placeholder={[data.vendorName,data.vendorLastName].filter(Boolean).join(' ') || 'Enter name'} onChange={e => update({companyName:e.target.value})}/>
+                    {!data.companyName.trim() && <span className="block break-words font-medium text-amber-800">Personal name · {data.vendorName} {data.vendorLastName}</span>}
+                    <span className="break-all text-slate-500">{data.email || 'No email'}</span>
+                  </label>
+                  <label>Quantity<input aria-label={'Quantity row '+record} className={input} inputMode="numeric" disabled={line.excluded}
+                    value={data.quantity} onChange={e => update({quantity:e.target.value})}/>
+                    <span className="text-slate-500">{data.tableSize}</span></label>
+                  <label>Tier<select aria-label={'Tier row '+record} className={input} value={data.vendorCategory} disabled={line.excluded}
+                    onChange={e => update({vendorCategory:e.target.value})}>
+                    {unique([data.vendorCategory,'Standard','Premium']).map(v => <option key={v}>{v}</option>)}
+                  </select>{data.vendorCategory !== 'Check tier' && !/^(premium|standard)$/i.test(data.vendorCategory) && <span className="text-amber-800">Treated as standard</span>}</label>
+                  <label>Payment<select aria-label={'Payment row '+record} className={input} value={data.paymentStatus || 'unknown'} disabled={line.excluded}
+                    onChange={e => update({paymentStatus:e.target.value})}>
+                    {unique([data.paymentStatus,'unknown','paid','partial','unpaid','comped']).map(v => <option key={v}>{v}</option>)}
+                  </select></label>
+                  <div className="min-w-0 break-words">
+                    {line.excluded ? <strong className="text-slate-500">{line.blocked || 'Excluded'}</strong>
+                      : conflict ? <>
+                        <strong className="text-amber-800">{conflict.type === 'duplicate-vendor' ? 'Duplicate skipped' : skipped ? 'Skipped' : conflict.resolution === 'create-unplaced' ? 'Place later' : 'Check row'}</strong>
+                        {conflict.type !== 'duplicate-vendor' && <select className={input} aria-label={'Resolve row '+record} value={conflict.resolution || ''} onChange={e => {
+                          if (!row) return
+                          if (!e.target.value) { stage(lines); return }
+                          useEditorStore.getState().resolveImportConflict(row.rowIndex,e.target.value === 'skip' ? 'skip' : 'create-unplaced')
+                          setConfirmed(false)
+                        }}>
+                          <option value="">Choose action</option><option value="skip">Skip row</option>
+                          {canCreateUnplaced(conflict) && <option value="create-unplaced">Create vendor only</option>}
+                        </select>}
+                      </> : <strong className="text-teal-800">{data.tableNumber ? 'Assign tables' : 'Place later'}</strong>}
+                    {useLabels && mapping.tableNumber && <label className="mt-1 block">Table labels
+                      <input className={input} aria-label={'Table labels row '+record} disabled={line.excluded} placeholder="Place later"
+                        value={data.tableNumber} onChange={e => update({tableNumber:e.target.value})}/></label>}
+                  </div>
+                </div>
+                {!line.excluded && <details className="mt-1">
+                  <summary className="cursor-pointer font-medium text-blue-700">Contact and booking details</summary>
+                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {(['vendorName','vendorLastName','email','tableSize','inventory','notes','color'] as const).map(k =>
+                      <label key={k}>{labels[k]}<input className={input} autoComplete="off" aria-label={labels[k]+' row '+record}
+                        value={data[k]} onChange={e => update({[k]: e.target.value})}/></label>)}
+                  </div>
+                </details>}
+                {conflict && <p className="mt-1 rounded bg-amber-50 p-2 text-amber-900">{conflict.message} {conflict.type === 'duplicate-vendor' && 'For an additional order, verify the tier and adjust the original booking separately.'} {conflict.resolution === 'create-unplaced' && 'The vendor will be added with zero assignments.'}</p>}
+              </div>
+            })}
+          </div>
+        </>}
+        {step === 4 && <div role="status" className="space-y-3 py-6 text-center">
+          <Check className="mx-auto text-teal-700" size={32}/><h3 className="text-xl font-semibold">Roster updated</h3><p>{result}</p>
+          <p>Use Undo to reverse this import in one step.</p>
+        </div>}
       </div>
+      <footer className="shrink-0 space-y-2 border-t border-slate-200 bg-slate-50 p-3">
+        {error && <p role="alert" className="text-sm font-medium text-red-700">{error}</p>}
+        {step === 3 && (tooMany ? <p role="alert">Reduce this import to 5,000 requested tables and a roster of at most 5,000 vendors.</p> : summary?.conflictRows ? <p role="status" className="text-amber-900">Resolve or exclude {summary.conflictRows} {summary.conflictRows === 1 ? 'row' : 'rows'} before importing.</p> :
+          accepted.length ? <label className="flex items-start gap-2 text-xs sm:text-sm">
+            <input type="checkbox" className="mt-1" checked={confirmed} onChange={e => setConfirmed(e.target.checked)}/>
+            I checked the show, public names, quantities, tiers, payments and excluded rows. Backups and vendor CSVs contain private data.</label> : <p role="status">No new vendors to import. The roster is unchanged.</p>)}
+        <div className={step === 3 ? 'grid grid-cols-2 gap-2 sm:flex sm:items-center sm:justify-between' : 'flex items-center justify-between gap-2'}>
+          {step < 4 && <button disabled={loading} className={button} onClick={() => { if (step === 1) onClose(); else { cancel(); setStep(step-1);setError('') } }}>{step === 1 ? 'Cancel' : 'Back'}</button>}
+          {step === 1 && <button className={primary} disabled={loading || !(mode === 'file' ? text.trim() : structuredRows.some(r => Object.values(r).some(v => v.trim())))} onClick={parse}>Match columns</button>}
+          {step === 2 && <button className={primary} disabled={loading} onClick={review}>{loading ? 'Checking orders…' : 'Review vendors'}</button>}
+          {step === 3 && <>
+            <button className={button} onClick={() => useEditorStore.getState().saveLayoutToFile()}>Back up show</button>
+            <button className={button + ' inline-flex items-center justify-center gap-1'} disabled={!canApply} onClick={() => session && downloadCSV('Vendor-Import.csv',plannerCSV(session.rows))}><Download size={14}/>Save CSV</button>
+            <button className={primary} disabled={!canApply} onClick={apply}>Apply import</button>
+          </>}
+          {step === 4 && <button className={primary + ' ml-auto'} onClick={() => {useEditorStore.getState().setWorkspacePanel('roster');onClose()}}>View roster</button>}
+        </div>
+      </footer>
     </div>
-  )
+  </dialog>
 }

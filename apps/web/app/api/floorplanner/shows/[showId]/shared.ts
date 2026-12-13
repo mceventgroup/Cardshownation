@@ -1,3 +1,4 @@
+import { matchesWorkspace } from "@floorplanner/lib/runtime";
 import { NextResponse } from "next/server";
 import {
   getAdminFloorplanAccess,
@@ -5,13 +6,14 @@ import {
   type FloorplanAccess,
 } from "@/lib/floorplan-auth";
 
-export async function getFloorplanAccess(showId: string): Promise<FloorplanAccess | null> {
+export async function getFloorplanAccess(showId: string, headers: Headers): Promise<FloorplanAccess | null> {
   const promoterAccess = await getPromoterFloorplanAccess(showId);
-  if (promoterAccess) {
+  if (promoterAccess && matchesWorkspace(headers, promoterAccess.actorUserId, "promoter", showId)) {
     return promoterAccess;
   }
 
-  return getAdminFloorplanAccess(showId);
+  const admin = await getAdminFloorplanAccess(showId);
+  return admin && matchesWorkspace(headers, admin.actorUserId, "admin", showId) ? admin : null;
 }
 
 export function unauthorizedResponse() {

@@ -1,5 +1,5 @@
 import type { DocumentSlice } from '@floorplanner/lib/persistence'
-import { getFloorplannerCloudBasePath } from '@floorplanner/lib/runtime'
+import { getFloorplannerCloudBasePath, getFloorplannerStorageNamespace, WORKSPACE_HEADER } from '@floorplanner/lib/runtime'
 
 export interface CloudLayoutSummary {
   id: string
@@ -104,6 +104,10 @@ async function assertOk(response: Response): Promise<void> {
   throw new CloudRequestError(payload.error ?? `Request failed (${response.status})`, response.status, retryAfterMs)
 }
 
+function workspaceHeaders() {
+  return { [WORKSPACE_HEADER]: getFloorplannerStorageNamespace() }
+}
+
 function getCloudUrl(pathname: string): string {
   const basePath = getFloorplannerCloudBasePath()
   if (!basePath) {
@@ -112,9 +116,12 @@ function getCloudUrl(pathname: string): string {
   return `${basePath}${pathname}`
 }
 
-export async function getCloudSession(): Promise<CloudSessionStatus> {
+export async function getCloudSession(signal?: AbortSignal): Promise<CloudSessionStatus> {
   const response = await fetch(getCloudUrl('/cloud-session'), {
+    signal,
+    cache: 'no-store',
     credentials: 'same-origin',
+    headers: workspaceHeaders(),
   })
   await assertOk(response)
   return await response.json() as CloudSessionStatus
@@ -125,6 +132,7 @@ export async function loginCloudSession(password: string): Promise<void> {
     method: 'POST',
     credentials: 'same-origin',
     headers: {
+      ...workspaceHeaders(),
       'content-type': 'application/json',
     },
     body: JSON.stringify({ password }),
@@ -136,6 +144,7 @@ export async function logoutCloudSession(): Promise<void> {
   const response = await fetch(getCloudUrl('/cloud-session'), {
     method: 'DELETE',
     credentials: 'same-origin',
+    headers: workspaceHeaders(),
   })
   await assertOk(response)
 }
@@ -143,6 +152,7 @@ export async function logoutCloudSession(): Promise<void> {
 export async function listCloudLayouts(): Promise<CloudLayoutSummary[]> {
   const response = await fetch(getCloudUrl('/cloud-layouts'), {
     credentials: 'same-origin',
+    headers: workspaceHeaders(),
   })
   await assertOk(response)
 
@@ -161,6 +171,7 @@ export async function saveCloudLayout(input: {
     method: 'POST',
     credentials: 'same-origin',
     headers: {
+      ...workspaceHeaders(),
       'content-type': 'application/json',
     },
     body: JSON.stringify({
@@ -179,6 +190,7 @@ export async function saveCloudLayout(input: {
 export async function loadCloudLayout(id: string): Promise<CloudLayoutRecord> {
   const response = await fetch(getCloudUrl(`/cloud-layouts/${encodeURIComponent(id)}`), {
     credentials: 'same-origin',
+    headers: workspaceHeaders(),
   })
   await assertOk(response)
 
@@ -190,6 +202,7 @@ export async function deleteCloudLayout(id: string): Promise<void> {
   const response = await fetch(getCloudUrl(`/cloud-layouts/${encodeURIComponent(id)}`), {
     method: 'DELETE',
     credentials: 'same-origin',
+    headers: workspaceHeaders(),
   })
   await assertOk(response)
 }

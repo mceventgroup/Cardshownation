@@ -723,39 +723,22 @@ export default function KonvaCanvas() {
     const vendor = state.vendors[vendorId as import('@floorplanner/domain/types').VendorId]
     if (!vendor || tableIds.length === 0) return
 
-    const prioritizedTableIds = [...tableIds].sort((a, b) => {
-      const aPremium = tables[a]?.premium ? 1 : 0
-      const bPremium = tables[b]?.premium ? 1 : 0
-      if (aPremium !== bPremium) return bPremium - aPremium
-      return (tables[a]?.displayId ?? tables[a]?.label ?? '').localeCompare(
-        tables[b]?.displayId ?? tables[b]?.label ?? '',
-        undefined,
-        { numeric: true },
-      )
-    }).filter(tableId => Boolean(state.tables[tableId]))
-
-    for (const tableId of prioritizedTableIds) {
-      const existing = Object.values(useEditorStore.getState().vendorAssignments).find(a => a.tableId === tableId)
-      dispatch({
-        type: 'ASSIGN_VENDOR',
-        assignment: {
-          id: createAssignmentId(),
-          tableId: tableId as TableId,
-          layoutId: DRAFT_LAYOUT_ID,
-          vendorId: vendorId as import('@floorplanner/domain/types').VendorId,
-          vendorName: vendor.companyName || vendor.name,
-          vendorCategory: vendor.category,
-          colorOverride: null,
-          notes: null,
-          paymentStatus: vendor.paymentStatus,
-          importSessionId: null,
-        },
-        prevAssignment: existing ?? null,
-        timestamp: Date.now(),
-      })
-    }
-    pulseAssignedTables(prioritizedTableIds)
-  }, [dispatch, tables])
+    const byTable = new Map(Object.values(state.vendorAssignments).map(a => [a.tableId, a]))
+    const ids = [...new Set(tableIds)].filter(id => state.tables[id] && byTable.get(id as TableId)?.vendorId !== vendor.id) as TableId[]
+    if (!ids.length) return
+    const applied = dispatch({
+      type: 'BATCH_ASSIGN_VENDORS',
+      createdAssignments: ids.map(tableId => ({
+        id: createAssignmentId(), tableId, layoutId: DRAFT_LAYOUT_ID,
+        vendorId: vendor.id, vendorName: vendor.companyName || vendor.name,
+        vendorCategory: vendor.category, colorOverride: null, notes: null,
+        paymentStatus: vendor.paymentStatus, importSessionId: null,
+      })),
+      replacedAssignments: ids.flatMap(id => byTable.get(id) ?? []),
+      timestamp: Date.now(),
+    })
+    if (applied) pulseAssignedTables(ids)
+  }, [dispatch])
 
   // ── Wheel zoom ─────────────────────────────────────────────────────────────
 
@@ -950,27 +933,7 @@ export default function KonvaCanvas() {
             timestamp: Date.now(),
           })
         } else {
-          // Assign (replace any existing assignment). We keep this centralized
-          // here so canvas click assignment stays predictable for the roster.
-          const newAssignment = {
-            id: createAssignmentId(),
-            tableId: tableId as TableId,
-            layoutId: DRAFT_LAYOUT_ID,
-            vendorId: vid,
-            vendorName: vendor.companyName || [vendor.firstName, vendor.lastName].filter(Boolean).join(' ') || vendor.name,
-            vendorCategory: vendor.category,
-            colorOverride: null,
-            notes: null,
-            paymentStatus: vendor.paymentStatus,
-            importSessionId: null,
-          }
-          dispatch({
-            type: 'ASSIGN_VENDOR',
-            assignment: newAssignment,
-            prevAssignment: existing ?? null,
-            timestamp: Date.now(),
-          })
-          pulseAssignedTables([tableId])
+          assignVendorToTableIds(vid, [tableId])
         }
       }
       return
@@ -1103,7 +1066,7 @@ export default function KonvaCanvas() {
         currentY: canvasPos.y,
       })
     }
-  }, [activeRoomId, activeTool, assignmentMap, selectedIds, tables, settings, toCanvas, findContainingCircleId, setSelected, toggleSelected, clearSelected, setSelectedSegmentId, stagePos, placeTableAt, placeRowAt, placeDoorAt, dispatch, room, doorsRecord, panLocked, setActiveRoomId])
+  }, [assignVendorToTableIds, activeRoomId, activeTool, assignmentMap, selectedIds, tables, settings, toCanvas, findContainingCircleId, setSelected, toggleSelected, clearSelected, setSelectedSegmentId, stagePos, placeTableAt, placeRowAt, placeDoorAt, dispatch, room, doorsRecord, panLocked, setActiveRoomId])
 
   // ── Mouse move ─────────────────────────────────────────────────────────────
 
@@ -2239,13 +2202,13 @@ export default function KonvaCanvas() {
               const idsToDelete = selectedIds.size > 1 ? [...selectedIds] : [table.id]
               const tablesToDelete = idsToDelete.map(id => tables[id]).filter(Boolean)
               const affectedAssignments = Object.values(vendorAssignments).filter(a => idsToDelete.includes(a.tableId))
-              dispatch({
+              const applied = dispatch({
                 type: 'DELETE_TABLES',
                 timestamp: Date.now(),
                 tables: tablesToDelete,
                 affectedAssignments,
               })
-              clearSelected()
+              if (applied) clearSelected()
             },
           },
         ]

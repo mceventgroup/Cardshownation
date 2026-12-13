@@ -144,7 +144,10 @@ function parseSection(value: unknown, label: string): Section {
 
 function parseVendor(value: unknown, label: string): Vendor {
   const record = asRecord(value, label)
+  if (record.orderFingerprint !== undefined && (typeof record.orderFingerprint !== 'string'
+    || !/^[a-f0-9]{64}$/.test(record.orderFingerprint))) throw new Error('Invalid order fingerprint.')
   return {
+    ...(record.orderFingerprint ? { orderFingerprint: record.orderFingerprint } : {}),
     id: expectString(record.id, `${label}.id`) as Vendor['id'],
     name: expectString(record.name, `${label}.name`),
     firstName: record.firstName === undefined ? undefined : expectNullableString(record.firstName, `${label}.firstName`),
