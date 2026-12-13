@@ -798,7 +798,9 @@ export const useEditorStore = create<EditorState>()(
       const session = get().importSession
       if (!session) return
       const rows = session.rows.map(r => r.rawData)
-      get().startImportSession({ headers: Object.keys(rows[0] ?? {}), rows, rowCount: rows.length, parseErrors: [], orderFingerprints: session.rows.map(r => r.mapped.orderFingerprint) }, mapping)
+      get().startImportSession({ headers: Object.keys(rows[0] ?? {}), rows, rowCount: rows.length, parseErrors: [],
+        orderFingerprints: session.rows.map(r => r.mapped.orderFingerprint),
+        additionalOrderFingerprints: session.rows.map(r => r.mapped.additionalOrderFingerprints) }, mapping)
     },
 
     resolveImportConflict(rowIndex, resolution) {
@@ -820,7 +822,9 @@ export const useEditorStore = create<EditorState>()(
       // Verify the entire preview again against the current document before any writes.
       const rows = session.rows.map(r => r.rawData)
       const fresh = csvImportModule.buildSession(
-        { headers: Object.keys(rows[0]), rows, rowCount: rows.length, parseErrors: [], orderFingerprints: session.rows.map(r => r.mapped.orderFingerprint) },
+        { headers: Object.keys(rows[0]), rows, rowCount: rows.length, parseErrors: [],
+          orderFingerprints: session.rows.map(r => r.mapped.orderFingerprint),
+          additionalOrderFingerprints: session.rows.map(r => r.mapped.additionalOrderFingerprints) },
         session.fieldMapping, Object.values(state.tables), Object.values(state.vendorAssignments),
         session.layoutId, session.createdBy, session.id, Object.values(state.vendors),
       )
@@ -839,6 +843,7 @@ export const useEditorStore = create<EditorState>()(
         const v = checked.mapped
         const vendor: Vendor = {
           ...(v.orderFingerprint ? { orderFingerprint: v.orderFingerprint } : {}),
+          ...(v.additionalOrderFingerprints ? { additionalOrderFingerprints: v.additionalOrderFingerprints } : {}),
           id: createVendorId(), name: v.vendorName, firstName: v.firstName || null, lastName: v.lastName || null,
           companyName: v.companyName, email: v.email, tablesNeeded: v.quantity, tableSize: v.tableSize,
           inventory: v.inventory, category: v.vendorCategory, paymentStatus: (v.paymentStatus ?? 'unknown') as Vendor['paymentStatus'],

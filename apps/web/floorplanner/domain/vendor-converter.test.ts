@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { csvImportModule as csv } from './csv-import.impl'
-import { detectSource, convertOrders, fingerprintOrders, previewSource, sheetToCsv } from './vendor-converter'
+import { additionalOrders, combineOrders, detectSource, convertOrders, fingerprintOrders, previewSource, sheetToCsv } from './vendor-converter'
 
 function prepare(text: string, product: string, event = '') {
   const source = csv.parseCSV(text)
@@ -10,6 +10,60 @@ function prepare(text: string, product: string, event = '') {
   const lines = convertOrders(source, mapping, { event, products:new Set([product]), inherit:shopify, oneEach:false, size:'8ft' })
   return { provider, lines, ...previewSource(lines) }
 }
+
+test('Woo order exports prefer Item Name over Item # and hold refunded orders', () => {
+  const {lines,parsed} = prepare(
+    'Order Number,Order Status,Company (Billing),Order Refund Amount,SKU,Item #,Item Name,Quantity (- Refund)\n' +
+    '41,Completed,Alpha,0,S1,1,Premium Table,3\n42,Completed,Beta,10,S1,1,Premium Table,1\n43,Completed,Gamma,0,S2,1,Display Case Rental,4',
+    'Premium Table')
+  assert.equal(lines.length,2)
+  assert.equal(lines[1].blocked,'Refund recorded')
+  assert.equal(parsed.rowCount,1)
+  assert.equal(parsed.rows[0].Category,'Premium')
+  assert.equal(parsed.rows[0].Quantity,'3')
+})
+
+test('additional purchases require review and both order IDs are protected after saving', async () => {
+  const { useEditorStore } = await import('../store/index')
+  const { extractDocumentSlice, parseFilePayload } = await import('../lib/persistence')
+  const get = useEditorStore.getState
+  useEditorStore.setState(useEditorStore.getInitialState(),true)
+  const header = 'Order Number,Company (Billing),Email (Billing),Item Name,Quantity (- Refund),Table Tier\n'
+  async function stage(text: string) {
+    const {provider,lines} = prepare(header+text,'Table')
+    const ready = await fingerprintOrders(lines,provider)
+    const {parsed,mapping} = previewSource(ready)
+    get().startImportSession(parsed,mapping)
+    return {ready,options:additionalOrders(ready,get().importSession!.rows,Object.values(get().vendors))}
+  }
+  const one = 'private-one,Alpha,a@example.com,Table,1,Premium\n'
+  const four = 'private-four,Alpha,a@example.com,Table,4,Premium'
+  for (const other of [one,four.replace('Premium','Standard'),four.replace('a@','other@'),four.replace('Alpha','Other')]) {
+    assert.equal((await stage(one+other)).options.length,0)
+  }
+  const {ready,options} = await stage(one+four)
+  assert.equal(options.length,1)
+  assert.equal(get().importSession!.rows[1].status,'skipped')
+  const combined = combineOrders(ready,options[0].original,options[0].extra)
+  const {parsed,mapping} = previewSource(combined)
+  get().startImportSession(parsed,mapping)
+  assert.equal(get().applyImport(),true)
+  const backup = JSON.stringify({version:1,data:extractDocumentSlice(get())})
+  assert.doesNotMatch(backup,/private-one|private-four/)
+  get().undo()
+  assert.equal(Object.keys(get().vendors).length,0)
+  get().redo()
+  useEditorStore.setState(parseFilePayload(backup))
+  const roster = Object.values(get().vendors)
+  assert.equal(roster.length,1)
+  assert.equal(roster[0].tablesNeeded,5)
+  assert.equal(roster[0].premium,true)
+  assert.equal((await stage(one+four)).options.length,0)
+  assert.equal(get().applyImport(),false)
+  await stage(four.replace('Alpha,a@','Changed,b@'))
+  assert.match(get().importSession!.rows[0].conflict!.message,/Order matches/)
+  assert.equal(get().applyImport(),false)
+})
 
 test('Square line items exclude cases, balances, other shows, and keep deposits partial', () => {
   const { provider,lines,parsed } = prepare(

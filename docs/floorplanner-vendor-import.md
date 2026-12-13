@@ -9,7 +9,9 @@ Open the show, then choose **Vendors → Import vendors**. The planner reads the
 
 ## When the count is lower than expected
 
-- A matching store order, email or public name is skipped. The planner compares the file with itself and the open roster. Reimporting a corrected export does not update existing vendors. Verify additional orders before changing the original quantity. Each roster entry has one booking tier. Keep standard and premium bookings separate.
+- The planner checks for matching orders, emails and public names within the file and against the open roster. Matches are skipped by default. Reimporting a corrected export leaves existing vendors unchanged.
+- Under **Check additional orders**, compare both order numbers and quantities. Choose **Combine rows** only for separate purchases by the same vendor for the same show, product and tier. The planner adds their quantities and remembers both order fingerprints. Use **Back** to reset combinations and edits. Review orders for existing vendors and mixed tiers separately.
+- For WooCommerce exports, check that **Product or item** uses **Item Name** and **Table quantity** uses **Quantity (- Refund)**. The planner holds orders with a nonzero **Order Refund Amount** for manual review, even when a quantity remains. Check which items were refunded before adding any remaining tables.
 - Cancelled, failed or refunded orders can be excluded by the matched status columns. Check those matches before applying. A paid deposit counts as partial payment.
 - A label must identify exactly one open table of the same tier. Correct a conflicting label, skip the row, or choose **Create vendor only** to keep the requested count with zero assignments. An invalid vendor field must be fixed or skipped.
 - Auto-assignment looks for a complete group of neighboring tables at the booked tier in a single room, row and section. A shortfall or a split block leaves that booking for manual placement. Replacing an occupant, exceeding the requested count or overriding a tier requires confirmation.

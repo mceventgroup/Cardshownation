@@ -1,5 +1,5 @@
 import Papa from 'papaparse'
-import { bookingKey, bookingTier } from './booking-identity'
+import { bookingIndex, bookingKey, bookingTier } from './booking-identity'
 import type { TableObject, Vendor, VendorAssignment } from './types'
 import { vendorDisplayName } from '../lib/vendor-resolution'
 import type { ParsedCSV } from './csv-import'
@@ -22,6 +22,8 @@ export type OrderLine = {
   product: string
   order: string
   orderFingerprint?: string
+  additionalOrderFingerprints?: string[]
+  combinedInto?: number
   variation: string
   status: string
   excluded: boolean
@@ -37,12 +39,14 @@ export function detectSource(headers: string[]) {
   const mapping: SourceMapping = {
     ...csvImportModule.detectColumns(headers).fieldMapping,
     variation: find(/^(variation|variationname|itemvariation|productvariation|lineitemvarianttitle|variant|variantname)$/),
-    product: find(/^(lineitemname|itemname|productname|productnamemain|item|product|producttitle|tickettype|itemtitle)$/) ?? find(/^(sku|lineitemsku|description)$/),
+    // WooCommerce places "Item #" before "Item Name". Punctuation removal turns it into "item".
+    product: find(/^(lineitemname|itemname|productname|productnamemain|producttitle|tickettype|itemtitle)$/)
+      ?? headers.find(h => /^(item|product)$/i.test(h.trim())) ?? find(/^(sku|lineitemsku|description)$/),
     event: find(/^(show|showname|event|eventname|showdate|eventdate|eventid|showid|venuedate)$/),
     order: shopify ? find(/^name$/) : find(/^(ordernumber|orderid|order|transactionid|ordername|receiptnumber|bookingid)$/),
     status: find(/^(orderstatus|status)$/) ?? find(/^fulfillmentstatus$/),
     cancel: find(/^(cancelledat|canceledat|datecancelled|datecanceled|cancellationdate)$/),
-    refund: find(/^(refundedamount|amountrefunded|refundamount|refunds)$/),
+    refund: find(/^(order)?(refundedamount|amountrefunded|refundamount|refunds)$/),
   }
   // Prefer the item quantity and explicit tier over order totals and general
   // store categories, regardless of column position.
@@ -155,6 +159,50 @@ export async function fingerprintOrders(lines: OrderLine[], provider: string) {
   }))
 }
 
+// A repeat customer can have several real orders. Only offer an explicit
+// combination within this file, never an increase to an existing booking.
+export function additionalOrders(lines: OrderLine[], rows: ImportRow[], vendors: Vendor[]) {
+  const booked = bookingIndex(vendors)
+  const first = new Map<string, OrderLine>()
+  const suggestions: { original: OrderLine; extra: OrderLine }[] = []
+  const counts = new Map<string, number>()
+  for (const line of lines) {
+    if (line.orderFingerprint) counts.set(line.orderFingerprint, (counts.get(line.orderFingerprint) ?? 0) + 1)
+  }
+  let index = 0
+  for (const line of lines) {
+    if (line.excluded || line.blocked) continue
+    const row = rows[index++]
+    if (!row || !line.orderFingerprint || counts.get(line.orderFingerprint) !== 1 || line.data.tableNumber) continue
+    const { email, vendorName: name, vendorCategory, tableSize, paymentStatus } = row.mapped
+    if (!email || !name || !/^(premium|standard)$/i.test(vendorCategory ?? '') ||
+        booked.match({ name, email, orderFingerprint: line.orderFingerprint })) continue
+    const key = JSON.stringify([email,name,vendorCategory,tableSize,paymentStatus,
+      line.product.replace(/&amp;/gi, '&'),line.variation].map(bookingKey))
+    if (row.status === 'valid') first.set(key,line)
+    const original = first.get(key)
+    if (original && row.conflict?.type === 'duplicate-vendor' && !line.additionalOrderFingerprints?.length &&
+        Number(original.data.quantity) + Number(line.data.quantity) <= 5000) {
+      suggestions.push({original, extra:line})
+    }
+  }
+  return suggestions
+}
+
+export function combineOrders(lines: OrderLine[], original: OrderLine, extra: OrderLine) {
+  const fingerprint = extra.orderFingerprint
+  if (!fingerprint || original.excluded || extra.excluded || original.orderFingerprint === fingerprint ||
+      original.additionalOrderFingerprints?.includes(fingerprint)) return lines
+  return lines.map(line => {
+    if (line === original) return {
+      ...line, additionalOrderFingerprints: [...(line.additionalOrderFingerprints ?? []), fingerprint],
+      data: { ...line.data, quantity: String(Number(line.data.quantity) + Number(extra.data.quantity)) },
+    }
+    if (line === extra) return { ...line, excluded:true, combinedInto:original.record, blocked:'Included in row ' + original.record }
+    return line
+  })
+}
+
 export function sheetToCsv(cells: readonly (readonly unknown[])[]) {
   if (cells.length > 5001 || cells.some(row => row.length > 250)) throw new Error('Filter the worksheet to 5,000 rows and 250 columns.')
   const width = cells.reduce((n, row) => Math.max(n, row.length), 0)
@@ -172,9 +220,10 @@ export function previewSource(lines: OrderLine[]) {
   const mapping = { ...fields }
   const selected = lines.filter(line => !line.excluded && !line.blocked)
   const orderFingerprints = selected.map(line => line.orderFingerprint)
+  const additionalOrderFingerprints = selected.map(line => line.additionalOrderFingerprints)
   const rows = selected.map(line =>
     Object.fromEntries((Object.keys(fields) as (keyof FieldMapping)[]).map(k => [fields[k], line.data[k]])))
-  return { parsed: { orderFingerprints, headers: Object.values(fields), rows, rowCount: rows.length, parseErrors: [] }, mapping }
+  return { parsed: { orderFingerprints, additionalOrderFingerprints, headers: Object.values(fields), rows, rowCount: rows.length, parseErrors: [] }, mapping }
 }
 
 export const template = [fields.vendorName, fields.vendorLastName, fields.companyName, fields.email, fields.quantity,

@@ -322,6 +322,7 @@ export const csvImportModule: CSVImportModule = {
       const category = mapping.vendorCategory ? bookingTier(rawData[mapping.vendorCategory] ?? '', mapping.vendorCategory) : ''
       const sharedFields = {
         orderFingerprint: parsed.orderFingerprints?.[rowIndex],
+        additionalOrderFingerprints: parsed.additionalOrderFingerprints?.[rowIndex],
         firstName,
         lastName,
         companyName: companyName || null,
@@ -339,7 +340,7 @@ export const csvImportModule: CSVImportModule = {
       const mapped: MappedImportRow = { tableNumber: rawTableNumber, vendorName, ...sharedFields }
       const errors = csvImportModule.validateRow(rawData, mapping)
       if (category === 'Check tier') errors.push({ field: 'vendorCategory', value: category, message: 'Select Standard or Premium for this booking' })
-      const identity = { name: vendorName, email, orderFingerprint: mapped.orderFingerprint }
+      const identity = { name: vendorName, email, orderFingerprint: mapped.orderFingerprint, additionalOrderFingerprints: mapped.additionalOrderFingerprints }
       const match = bookings.match(identity)
       const targetIds: TableObject['id'][] = []
       const issue = (type: ImportConflictType, message: string, affectedTableId: TableObject['id'] | null = null): ImportConflict =>

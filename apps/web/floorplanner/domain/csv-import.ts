@@ -25,6 +25,7 @@ import type {
 /** Raw parsed CSV output — column headers and row data, no domain logic yet. */
 export interface ParsedCSV {
   orderFingerprints?: (string | undefined)[]
+  additionalOrderFingerprints?: (string[] | undefined)[]
   headers: string[]
   rows: Array<Record<string, string>>
   rowCount: number

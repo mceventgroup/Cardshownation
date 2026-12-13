@@ -146,8 +146,13 @@ function parseVendor(value: unknown, label: string): Vendor {
   const record = asRecord(value, label)
   if (record.orderFingerprint !== undefined && (typeof record.orderFingerprint !== 'string'
     || !/^[a-f0-9]{64}$/.test(record.orderFingerprint))) throw new Error('Invalid order fingerprint.')
+  const others = record.additionalOrderFingerprints
+  if (others !== undefined && (!record.orderFingerprint || !Array.isArray(others) || others.length > 4999
+    || others.some(id => typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id))
+    || new Set([record.orderFingerprint, ...others]).size !== others.length + 1)) throw new Error('Invalid additional orders.')
   return {
     ...(record.orderFingerprint ? { orderFingerprint: record.orderFingerprint } : {}),
+    ...(Array.isArray(others) ? { additionalOrderFingerprints: others } : {}),
     id: expectString(record.id, `${label}.id`) as Vendor['id'],
     name: expectString(record.name, `${label}.name`),
     firstName: record.firstName === undefined ? undefined : expectNullableString(record.firstName, `${label}.firstName`),

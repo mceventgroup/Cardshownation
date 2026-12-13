@@ -5,7 +5,7 @@ export function bookingKey(text?: string | null) {
   return text?.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ') ?? ''
 }
 
-type Identity = { name: string; email?: string | null; orderFingerprint?: string }
+type Identity = Pick<Vendor, 'name' | 'email' | 'orderFingerprint' | 'additionalOrderFingerprints'>
 
 /** The preview, commit and redo must agree on which rows already exist. */
 export function bookingIndex(vendors: readonly Vendor[]) {
@@ -14,11 +14,13 @@ export function bookingIndex(vendors: readonly Vendor[]) {
   const orders = new Map<string, string>()
   function remember(v: Identity, source: string) {
     if (v.orderFingerprint) orders.set(v.orderFingerprint, source)
+    for (const id of v.additionalOrderFingerprints ?? []) orders.set(id, source)
     if (bookingKey(v.email)) emails.set(bookingKey(v.email), source)
     if (bookingKey(v.name)) names.set(bookingKey(v.name), source)
   }
   function match(v: Identity) {
-    const order = v.orderFingerprint && orders.get(v.orderFingerprint)
+    const order = (v.orderFingerprint && orders.get(v.orderFingerprint))
+      || v.additionalOrderFingerprints?.map(id => orders.get(id)).find(Boolean)
     const email = emails.get(bookingKey(v.email))
     const name = names.get(bookingKey(v.name))
     if (order) return 'Order matches ' + order

@@ -210,6 +210,7 @@ export interface ImportRow {
 
 export interface MappedImportRow {
   orderFingerprint?: string
+  additionalOrderFingerprints?: string[]
   tableNumber: string
   vendorName: string
   firstName: string

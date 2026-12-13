@@ -7,7 +7,7 @@ import { csvImportModule, canCreateUnplaced, expandTableNumbers } from '@floorpl
 import type { FieldMapping } from '@floorplanner/domain/document'
 import type { ParsedCSV } from '@floorplanner/domain/csv-import'
 import {
-  convertOrders, detectSource, downloadCSV, fields, filters, fingerprintOrders, plannerCSV, previewSource, sheetToCsv, template, valueOf,
+  additionalOrders, combineOrders, convertOrders, detectSource, downloadCSV, fields, filters, fingerprintOrders, plannerCSV, previewSource, sheetToCsv, template, valueOf,
   type OrderLine, type SourceMapping,
 } from '@floorplanner/domain/vendor-converter'
 import { Check, Download, FileUp, X } from 'lucide-react'
@@ -86,7 +86,8 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
   const session = useEditorStore(s => s.importSession)
   const tables = useEditorStore(s => s.tables)
   const assignments = useEditorStore(s => s.vendorAssignments)
-  const rosterSize = useEditorStore(s => Object.keys(s.vendors).length)
+  const vendors = useEditorStore(s => s.vendors)
+  const rosterSize = Object.keys(vendors).length
   const show = useEditorStore(s => s.settings.eventName)
   const generation = useEditorStore(s => s.documentGeneration)
   const [opened] = useState(generation)
@@ -253,6 +254,8 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
   const standardShort = Math.max(0, total - premium - (open.length - openPremium))
   const premiumShort = Math.max(0, premium - openPremium)
   const duplicateCount = session?.rows.filter(r => r.conflict?.type === 'duplicate-vendor').length ?? 0
+  const suggestions = step === 3 && duplicateCount && session ? additionalOrders(lines, session.rows, Object.values(vendors)) : []
+  const combined = lines.filter(line => line.combinedInto).length
   const shortfall = [standardShort && (standardShort + ' standard'), premiumShort && (premiumShort + ' premium')].filter(Boolean).join(' and ')
   const tooMany = total > 5000 || rosterSize + accepted.length > 5000
   const canApply = Boolean(!tooMany && session && confirmed && csvImportModule.isReadyToApply(session))
@@ -392,7 +395,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
         </>}
         {step === 3 && <>
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-6" aria-live="polite">
-            {[[accepted.length,'New vendors'],[total,'Requested'],[premium,'Premium'],[placed,'Placed'],[source.rowCount-lines.length+lines.filter(l=>l.excluded).length+(summary?.skippedRows || 0),'Excluded'],[summary?.conflictRows || 0,'Conflicts']].map(([value,label]) =>
+            {[[accepted.length,'New vendors'],[total,'Requested'],[premium,'Premium'],[placed,'Placed'],[source.rowCount-lines.length+lines.filter(l=>l.excluded && !l.combinedInto).length+(summary?.skippedRows || 0),'Excluded'],[summary?.conflictRows || 0,'Conflicts']].map(([value,label]) =>
               <div key={label} className="rounded-xl bg-slate-100 px-3 py-2"><strong className="block text-xl text-blue-800">{value}</strong><span className="text-xs text-slate-600">{label}</span></div>)}
           </div>
           <div className="space-y-1 text-xs">
@@ -402,6 +405,21 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
             </p>}
           </div>
           <p className="text-xs text-slate-600">{event && <strong>{event} · </strong>}{source.rowCount - lines.length} filtered out by show or product. The planner skips matching orders, emails and public names. Check repeat bookings before applying. Edits reset conflict choices.</p>
+          {suggestions.length > 0 && <section aria-label="Additional orders" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs">
+            <h3 className="font-semibold">Check additional orders</h3>
+            <p>These orders match the same name, email, product and tier. Only combine separate purchases for this show. Leave duplicate exports and balance payments skipped.</p>
+            <div className="mt-2 max-h-52 divide-y divide-amber-200 overflow-auto">
+              {suggestions.map(({original,extra}) => <div key={extra.record} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <div className="min-w-0 break-words">
+                  <strong>{original.data.companyName || [original.data.vendorName,original.data.vendorLastName].join(' ')}</strong>
+                  <p>Row {original.record} ({original.order}) + row {extra.record} ({extra.order})</p>
+                  <p>{original.data.quantity} + {extra.data.quantity} = {Number(original.data.quantity) + Number(extra.data.quantity)} {original.data.vendorCategory.toLowerCase()} tables</p>
+                </div>
+                <button className={button} onClick={() => stage(combineOrders(lines,original,extra))}>Combine rows {original.record} and {extra.record}</button>
+              </div>)}
+            </div>
+          </section>}
+          {combined > 0 && <p className="text-xs font-semibold text-teal-800">{combined} additional {combined === 1 ? 'order' : 'orders'} included. Use Back to reset combinations and edits.</p>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label><input type="checkbox" checked={issuesOnly} onChange={e => { setIssuesOnly(e.target.checked); setPage(0) }}/> Conflicts, exclusions and personal names</label>
             {lastPage > 0 && <div className="flex items-center gap-2">
@@ -422,7 +440,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
               return <div key={record} className="py-3 text-xs">
                 <div className="grid grid-cols-2 items-start gap-2 sm:grid-cols-[1fr_2fr_0.7fr_1fr_1fr_1.5fr]">
                   <div className="min-w-0 break-words">
-                    <label className="flex items-center gap-2 py-1 font-semibold"><input type="checkbox" aria-label={'Include record '+record} checked={!line.excluded && !skipped} disabled={!!line.blocked || skipped}
+                    <label className="flex items-center gap-2 py-1 font-semibold"><input type="checkbox" aria-label={'Include record '+record} checked={!!line.combinedInto || (!line.excluded && !skipped)} disabled={!!line.blocked || skipped || !!line.additionalOrderFingerprints?.length}
                       onChange={e => stage(lines.map((item,j) => i === j ? {...item,excluded:!e.target.checked} : item))}/>Row {record}</label>
                     <span className="text-slate-500">{[line.order,line.product,line.variation,line.status].filter(Boolean).join(' · ')}</span>
                   </div>
