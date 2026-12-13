@@ -227,7 +227,7 @@ export function WorkspaceInspector() {
         <h2 className="text-sm font-semibold text-slate-900">{panel === 'roster' ? 'Assignments' : panel && panels[panel]}</h2>
         <button aria-label="Close panel" className={control} onClick={() => setPanel(null)}><X size={17} aria-hidden /></button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
         <div className={panel === 'roster' ? 'flex h-full flex-col' : 'hidden'}><Roster key={generation} /></div>
         {panel === 'edit' && <SelectionPanel />}
         {panel === 'measure' && <MeasurementPanel />}

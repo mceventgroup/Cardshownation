@@ -20,7 +20,7 @@ export default async function PromoterShowFloorplanPage({
   const initialCloudLayout = await getLatestShowFloorplan(showId);
 
   return (
-    <div className="h-dvh overflow-hidden">
+    <div className="h-dvh overflow-clip">
       <FloorplanEditorPage
         navigation={{
           href: "/promoter",

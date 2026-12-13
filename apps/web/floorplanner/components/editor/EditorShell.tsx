@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useCloudAutosave } from '@floorplanner/hooks/useCloudAutosave'
 import { useKeyboardShortcuts } from '@floorplanner/hooks/useKeyboardShortcuts'
@@ -116,6 +116,26 @@ export default function EditorShell({
 
   const [ready, setReady] = useState(false)
   const [theme, setTheme] = useState<EditorTheme>('light')
+  const workspace = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const area = workspace.current
+    const editor = area?.parentElement
+    if (!area || !editor) return
+
+    // Leave room for the pinned tools as the footer moves into view.
+    const fitWorkspace = () => {
+      const offset = Math.max(0, -editor.getBoundingClientRect().top)
+      area.style.marginTop = `${offset}px`
+    }
+    fitWorkspace()
+    window.addEventListener('scroll', fitWorkspace, { passive: true })
+    window.addEventListener('resize', fitWorkspace)
+    return () => {
+      window.removeEventListener('scroll', fitWorkspace)
+      window.removeEventListener('resize', fitWorkspace)
+    }
+  }, [ready])
 
   useLayoutEffect(() => {
     prepareDraftScope(storageNamespace)
@@ -224,7 +244,7 @@ export default function EditorShell({
   return (
     <div className={`fp-theme-root fp-theme-${theme} flex h-full w-full flex-col ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-950'}`}>
       {showMode ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 bg-slate-950 p-2 text-xs font-semibold text-white">
+        <div className="sticky top-0 z-30 flex shrink-0 flex-wrap items-center gap-2 bg-slate-950 p-2 text-xs font-semibold text-white">
           <button onClick={() => { setPresentationPanel(null); setShowMode(false) }} className="rounded-lg border border-slate-600 px-3 py-2 hover:bg-slate-800">Back to editor</button>
           <span className="hidden min-w-0 flex-1 truncate px-2 text-sm sm:block">{settings.eventName}</span>
           <button className="rounded-lg border border-slate-600 px-3 py-2 hover:bg-slate-800" onClick={()=>setCheckIn(true)}>Check-in</button>
@@ -239,7 +259,7 @@ export default function EditorShell({
           navigation={navigation}
         />
       )}
-      <div className="flex-1 overflow-hidden">
+      <div ref={workspace} className="min-h-0 flex-1 overflow-hidden [overflow-anchor:none]">
         <div className="relative flex h-full flex-row overflow-hidden">
           {showMode && presentationPanel === 'display' && (
             <ShowModeSidebar

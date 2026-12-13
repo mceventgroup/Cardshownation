@@ -28,7 +28,7 @@ export default async function FloorplannerWorkspacePage() {
   const showLabel = session.user.name?.trim() || "My Card Show";
 
   return (
-    <div className="h-dvh overflow-hidden">
+    <div className="h-dvh overflow-clip">
       <FloorplanEditorPage
         navigation={{
           href: returnHref,

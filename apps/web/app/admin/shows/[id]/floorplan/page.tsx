@@ -20,7 +20,7 @@ export default async function AdminShowFloorplanPage({
   const initialCloudLayout = await getLatestShowFloorplan(id);
 
   return (
-    <div className="h-dvh overflow-hidden">
+    <div className="h-dvh overflow-clip">
       <FloorplanEditorPage
         navigation={{
           href: `/admin/shows/${encodeURIComponent(id)}`,

@@ -416,6 +416,36 @@ test('vendor sidebar preserves filters and sorting while the map stays full heig
   await page.screenshot({ path: 'test-results/vendor-sidebar.png' });
 });
 
+test('task tabs and canvas tools stay pinned while scrolling to the footer', async ({ page }) => {
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Venue', exact: true }).click();
+  const tasks = page.getByRole('navigation', { name: 'Floor planner tasks' });
+  const tools = page.getByRole('toolbar', { name: 'Canvas navigation' });
+  const project = page.getByRole('button', { name: 'Project', exact: true });
+  for (const width of [1916, 390]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    const controls = [project, tasks, tools];
+    const positions = await Promise.all(controls.map(control => control.boundingBox()));
+    await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }));
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await expect(page.getByRole('navigation', { name: 'Legal and support links' })).toBeInViewport();
+    for (const [index, control] of controls.entries()) {
+      expect((await control.boundingBox())!.y).toBe(positions[index]!.y);
+    }
+    await project.click();
+    await expect(page.getByRole('menuitem', { name: /Open saved show/ })).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await tools.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByRole('complementary', { name: 'Settings' })).toBeVisible();
+    const closePanel = page.getByRole('button', { name: 'Close panel' });
+    const toolRow = (await tools.boundingBox())!;
+    await expect.poll(async () => (await closePanel.boundingBox())!.y).toBeGreaterThanOrEqual(toolRow.y + toolRow.height);
+    await closePanel.click();
+    await tools.getByRole('button', { name: 'Room' }).click();
+  }
+});
+
 test("phone keeps tabs and placement tools visible with a dismissible inspector", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await openEditor(page);
