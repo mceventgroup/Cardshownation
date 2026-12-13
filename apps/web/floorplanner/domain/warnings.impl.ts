@@ -109,7 +109,7 @@ function computeWarnings(
   if (checkUnassigned) {
     const assignedTableIds = new Set(vendorAssignments.map(a => a.tableId))
     for (const t of tables) {
-      if (!assignedTableIds.has(t.id)) {
+      if (!t.hold && !assignedTableIds.has(t.id)) {
         warnings.push({
           type: 'unassigned-table',
           severity: 'info',

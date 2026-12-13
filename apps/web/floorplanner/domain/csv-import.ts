@@ -24,6 +24,8 @@ import type {
 
 /** Raw parsed CSV output — column headers and row data, no domain logic yet. */
 export interface ParsedCSV {
+  premiumCounts?: (number | undefined)[]
+  registrationTimes?: (number | undefined)[]
   orderFingerprints?: (string | undefined)[]
   additionalOrderFingerprints?: (string[] | undefined)[]
   headers: string[]

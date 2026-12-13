@@ -1,3 +1,5 @@
+import { needs } from './operations'
+import { registrationTime } from './registration'
 import Papa from 'papaparse'
 import { bookingIndex, bookingKey, bookingTier } from './booking-identity'
 import type { TableObject, Vendor, VendorAssignment } from './types'
@@ -14,11 +16,14 @@ export const fields: Record<keyof FieldMapping, string> = {
 }
 export const filters = {
   variation: 'Item variation', product: 'Product or item', event: 'Show or event', order: 'Order ID',
-  status: 'Order status', cancel: 'Cancellation date', refund: 'Refund amount',
+  registered: 'Registration date', status: 'Order status', cancel: 'Cancellation date', refund: 'Refund amount',
 }
 export type SourceMapping = FieldMapping & Record<keyof typeof filters, string | null>
 export type OrderLine = {
   record: number
+  registeredAt?: number
+  premiumTables?: number
+  netQuantity?: boolean
   product: string
   order: string
   orderFingerprint?: string
@@ -44,6 +49,7 @@ export function detectSource(headers: string[]) {
       ?? headers.find(h => /^(item|product)$/i.test(h.trim())) ?? find(/^(sku|lineitemsku|description)$/),
     event: find(/^(show|showname|event|eventname|showdate|eventdate|eventid|showid|venuedate)$/),
     order: shopify ? find(/^name$/) : find(/^(ordernumber|orderid|order|transactionid|ordername|receiptnumber|bookingid)$/),
+    registered: find(/^(registrationdate|registeredat|registrationtime|datecreated|createdat|orderdate|orderdatetime|transactiondate|purchasedate|bookingdate)$/),
     status: find(/^(orderstatus|status)$/) ?? find(/^fulfillmentstatus$/),
     cancel: find(/^(cancelledat|canceledat|datecancelled|datecanceled|cancellationdate)$/),
     refund: find(/^(order)?(refundedamount|amountrefunded|refundamount|refunds)$/),
@@ -137,7 +143,7 @@ export function convertOrders(
         : ['no','0','not paid'].includes(pay) ? 'unpaid' : pay === 'complimentary' ? 'comped'
         : ['paid','partial','unpaid','comped'].includes(pay) ? pay : 'unknown'
     }
-    lines.push({ record: i + 1, order, product, variation, data, status, blocked, excluded: Boolean(blocked) })
+    lines.push({ record: i + 1, netQuantity: /^quantity\s*\(-\s*refund\)$/i.test(mapping.quantity ?? ''), registeredAt: registrationTime(valueOf(r, mapping.registered)), order, product, variation, data, status, blocked, excluded: Boolean(blocked) })
   }
   return lines
 }
@@ -149,7 +155,7 @@ export async function fingerprintOrders(lines: OrderLine[], provider: string) {
   const encoder = new TextEncoder()
   return Promise.all(lines.map(async line => {
     const id = bookingKey(line.order)
-    if (!id || line.blocked) return line
+    if (!id) return line
     if (!fingerprints.has(id)) {
       const bytes = encoder.encode(JSON.stringify([provider, id]))
       fingerprints.set(id, crypto.subtle.digest('SHA-256', bytes).then(buffer =>
@@ -195,7 +201,8 @@ export function combineOrders(lines: OrderLine[], original: OrderLine, extra: Or
       original.additionalOrderFingerprints?.includes(fingerprint)) return lines
   return lines.map(line => {
     if (line === original) return {
-      ...line, additionalOrderFingerprints: [...(line.additionalOrderFingerprints ?? []), fingerprint],
+      ...line, registeredAt: original.registeredAt == null ? extra.registeredAt : Math.min(original.registeredAt, extra.registeredAt ?? Infinity),
+      additionalOrderFingerprints: [...(line.additionalOrderFingerprints ?? []), fingerprint],
       data: { ...line.data, quantity: String(Number(line.data.quantity) + Number(extra.data.quantity)) },
     }
     if (line === extra) return { ...line, excluded:true, combinedInto:original.record, blocked:'Included in row ' + original.record }
@@ -203,12 +210,56 @@ export function combineOrders(lines: OrderLine[], original: OrderLine, extra: Or
   })
 }
 
+/** A split needs exactly one row of each tier. Avoid inferring a split from
+ * repeated exports, ambiguous contacts, balance payments or assigned seats. */
+export function splitPairs(lines:OrderLine[],rows:ImportRow[],vendors:Vendor[]) {
+  const booked=bookingIndex(vendors)
+  const byContact=new Map<string,{line:OrderLine;row:ImportRow}[]>()
+  const counts=new Map<string,number>()
+  let i=0
+  for(const line of lines) {
+    if(line.orderFingerprint)counts.set(line.orderFingerprint,(counts.get(line.orderFingerprint)??0)+1)
+    if(line.blocked||line.excluded)continue
+    const row=rows[i++]
+    if(!row)continue
+    const {email,vendorName:name}=row.mapped
+    if(!email||!name||booked.match({name,email,orderFingerprint:line.orderFingerprint}))continue
+    const key=JSON.stringify([bookingKey(email),bookingKey(name)])
+    const group=byContact.get(key)??[]
+    group.push({line,row})
+    byContact.set(key,group)
+  }
+  const pairs:{first:OrderLine;second:OrderLine;premium:number;standard:number}[]=[]
+  for(const group of byContact.values()) {
+    if(group.length!==2||group[0].row.status!=='valid'||group[1].row.conflict?.type!=='duplicate-vendor')continue
+    const [{line:first},{line:second}]=group
+    const a=first.data,b=second.data
+    const same=first.orderFingerprint===second.orderFingerprint
+    if([first,second].some(l=>!l.orderFingerprint||counts.get(l.orderFingerprint)!==(same?2:1)||
+      l.additionalOrderFingerprints?.length||l.data.tableNumber||!/^\d+$/.test(l.data.quantity)))continue
+    if(a.paymentStatus!==b.paymentStatus||a.tableSize!==b.tableSize||
+      [a.vendorCategory.toLowerCase(),b.vendorCategory.toLowerCase()].sort().join()!=='premium,standard')continue
+    const [premium,standard]=a.vendorCategory.toLowerCase()==='premium'?[+a.quantity,+b.quantity]:[+b.quantity,+a.quantity]
+    if(standard>0&&premium>0&&standard+premium<=5000)pairs.push({first,second,standard,premium})
+  }
+  return pairs
+}
+
+export function combineSplit(lines:OrderLine[],pair:ReturnType<typeof splitPairs>[number]) {
+  const {first,second,standard,premium}=pair
+  return lines.map(line=>line===first?{...line,premiumTables:premium,
+    registeredAt:first.registeredAt==null?second.registeredAt:Math.min(first.registeredAt,second.registeredAt??Infinity),
+    additionalOrderFingerprints:first.orderFingerprint===second.orderFingerprint?undefined:[second.orderFingerprint!],
+    data:{...line.data,quantity:String(standard+premium),vendorCategory:'Mixed'}}:
+    line===second?{...line,excluded:true,combinedInto:first.record,blocked:'Included in row '+first.record}:line)
+}
+
 export function sheetToCsv(cells: readonly (readonly unknown[])[]) {
   if (cells.length > 5001 || cells.some(row => row.length > 250)) throw new Error('Filter the worksheet to 5,000 rows and 250 columns.')
   const width = cells.reduce((n, row) => Math.max(n, row.length), 0)
   return Papa.unparse(cells.map(row => Array.from({length: width}, (_, i) => {
     const value = row[i]
-    if (value instanceof Date) return value.toISOString().slice(0,10)
+    if (value instanceof Date) return value.toISOString().replace(/T00:00:00\.000Z$/, '')
     if (value == null) return ''
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value)
     throw new Error('Unsupported Excel cell value.')
@@ -223,7 +274,7 @@ export function previewSource(lines: OrderLine[]) {
   const additionalOrderFingerprints = selected.map(line => line.additionalOrderFingerprints)
   const rows = selected.map(line =>
     Object.fromEntries((Object.keys(fields) as (keyof FieldMapping)[]).map(k => [fields[k], line.data[k]])))
-  return { parsed: { orderFingerprints, additionalOrderFingerprints, headers: Object.values(fields), rows, rowCount: rows.length, parseErrors: [] }, mapping }
+  return { parsed: { premiumCounts:selected.map(line=>line.premiumTables), registrationTimes: selected.map(line => line.registeredAt), orderFingerprints, additionalOrderFingerprints, headers: Object.values(fields), rows, rowCount: rows.length, parseErrors: [] }, mapping }
 }
 
 export const template = [fields.vendorName, fields.vendorLastName, fields.companyName, fields.email, fields.quantity,
@@ -250,7 +301,7 @@ export function downloadCSV(name: string, rows: string[][]) {
 }
 
 export function vendorReports(tables: Record<string, TableObject>, vendors: Record<string, Vendor>, assignments: Record<string, VendorAssignment>) {
-  const staff = [[...template, 'Public name', 'Assigned', 'Still needed', 'Table Number', 'Rooms', 'Cases', 'Check']]
+  const staff = [[...template, 'Public name', 'Assigned', 'Still needed', 'Table Number', 'Rooms', 'Cases', 'Check', 'Standard requested', 'Premium requested', 'Attendance', 'Cases picked up', 'Cases returned', 'Total ($)', 'Deposit ($)', 'Cash ($)']]
   const directory: string[][] = []
   const byVendor = new Map<string, TableObject[]>()
   const seen = new Set<string>()
@@ -279,11 +330,13 @@ export function vendorReports(tables: Record<string, TableObject>, vendors: Reco
     const flags: string[] = []
     if (!v.companyName?.trim()) flags.push('Check personal name')
     if (assigned.length !== v.tablesNeeded) flags.push(assigned.length < v.tablesNeeded ? 'Needs tables' : 'Over-assigned')
-    if (assigned.some(t => Boolean(t.premium) !== Boolean(v.premium))) flags.push('Check tier')
+    const placedPremium=assigned.filter(t=>t.premium).length
+    if (placedPremium>needs(v,true) || assigned.length-placedPremium>needs(v,false)) flags.push('Check tier')
     if (rooms.length > 1) flags.push('Multiple rooms')
-    staff.push([v.firstName, v.lastName, v.companyName, v.email, v.tablesNeeded, v.premium ? 'Premium' : 'Standard', v.tableSize,
+    staff.push([v.firstName, v.lastName, v.companyName, v.email, v.tablesNeeded, v.premiumTables ? 'Mixed' : v.premium ? 'Premium' : 'Standard', v.tableSize,
       v.inventory, v.notes, v.paymentStatus, name, assigned.length, Math.max(0,v.tablesNeeded - assigned.length), labels,
-      rooms.join(' | '), v.cases, flags.join(' | ')].map(value => String(value ?? '')))
+      rooms.join(' | '), v.cases, flags.join(' | '),needs(v,false),needs(v,true),v.attendance??'waiting',
+      v.casesOut??0,v.casesReturned??0,...[v.totalCents,v.depositCents,v.cashCents].map(n=>n==null?'':(n/100).toFixed(2))].map(value => String(value ?? '')))
     if (assigned.length) {
       if (!name.trim()) invalid = true
       if (!v.companyName?.trim()) personalNames++

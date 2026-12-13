@@ -7,6 +7,7 @@ test("identifies authenticated and floorplanner workspace routes", () => {
     "/account",
     "/account/settings",
     "/admin/floorplanner",
+    "/floor-map/abc123",
     "/moderator/floorplanner",
     "/promoter/shows/show-1/floorplan",
     "/floorplanner/billing",

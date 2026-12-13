@@ -1,13 +1,17 @@
 'use client'
 
+import { reconcile } from '../../domain/reconcile'
+import { needs, type BookingChange } from '../../domain/operations'
+import { vendorDisplayName } from '../../lib/vendor-resolution'
 import Papa from 'papaparse'
+import { getFloorplannerStorageNamespace, WORKSPACE_HEADER } from '../../lib/runtime'
 import { useEffect, useRef, useState } from 'react'
 import { useEditorStore } from '@floorplanner/store/index'
 import { csvImportModule, canCreateUnplaced, expandTableNumbers } from '@floorplanner/domain/csv-import.impl'
 import type { FieldMapping } from '@floorplanner/domain/document'
 import type { ParsedCSV } from '@floorplanner/domain/csv-import'
 import {
-  additionalOrders, combineOrders, convertOrders, detectSource, downloadCSV, fields, filters, fingerprintOrders, plannerCSV, previewSource, sheetToCsv, template, valueOf,
+  splitPairs, combineSplit, additionalOrders, combineOrders, convertOrders, detectSource, downloadCSV, fields, filters, fingerprintOrders, plannerCSV, previewSource, sheetToCsv, template, valueOf,
   type OrderLine, type SourceMapping,
 } from '@floorplanner/domain/vendor-converter'
 import { Check, Download, FileUp, X } from 'lucide-react'
@@ -17,7 +21,7 @@ const button = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm fo
 const primary = 'rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50'
 const pageSize = 25
 const labels = { ...fields, ...filters, vendorName: 'First or full name', companyName: 'Public company', vendorCategory: 'Tier or category', quantity: 'Table quantity', notes: 'Staff notes' }
-const mainKeys: (keyof SourceMapping)[] = ['companyName','vendorName','vendorLastName','email','quantity','vendorCategory','paymentStatus','tableNumber','product','event','order','status']
+const mainKeys: (keyof SourceMapping)[] = ['companyName','vendorName','vendorLastName','email','quantity','vendorCategory','paymentStatus','tableNumber','product','event','order','status','registered']
 const otherKeys = (Object.keys(labels) as (keyof SourceMapping)[]).filter(k => !mainKeys.includes(k))
 const unique = (items: string[]) => [...new Set(items.filter(Boolean))]
 const empty: ParsedCSV = { rows: [], headers: [], rowCount: 0, parseErrors: [] }
@@ -108,6 +112,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
   const [size, setSize] = useState('')
   const [lines, setLines] = useState<OrderLine[]>([])
   const [page, setPage] = useState(0)
+  const [changes,setChanges] = useState<BookingChange[]>([])
   const [confirmed, setConfirmed] = useState(false)
   const [issuesOnly, setIssuesOnly] = useState(false)
   const [result, setResult] = useState('')
@@ -119,6 +124,23 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
   }, [cancel])
   useEffect(() => { if (generation !== opened) onClose() }, [generation, opened, onClose])
   if (generation !== opened) return null
+
+  async function pull(products:string) {
+    setLoading(true)
+    setError('')
+    setText('')
+    setFilename('')
+    try {
+      const response=await fetch('/api/floorplanner/registrations',{method:'POST',cache:'no-store',
+        headers:{'Content-Type':'application/json',[WORKSPACE_HEADER]:getFloorplannerStorageNamespace()},
+        body:JSON.stringify({products})})
+      const result=await response.json()
+      if(!response.ok) return setError(result.error||'Cannot load registrations.')
+      setText(result.csv)
+      setFilename('Kansas Card Show · '+result.count+' order items')
+    } catch {setError('Cannot reach the store. Choose an export file instead.')}
+    finally {setLoading(false)}
+  }
 
   async function readFile(f: File) {
     setError('')
@@ -213,6 +235,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
   }
 
   function stage(next: OrderLine[]) {
+    setChanges([])
     setLines(next)
     setError('')
     setConfirmed(false)
@@ -246,21 +269,25 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
   const summary = session?.conflictSummary
   const accepted = session?.rows.filter(row => row.status === 'valid' || row.conflict?.resolution === 'create-unplaced') ?? []
   const total = accepted.reduce((sum,r) => sum + r.mapped.quantity, 0)
-  const premium = accepted.reduce((sum,r) => sum + (r.mapped.vendorCategory?.toLowerCase() === 'premium' ? r.mapped.quantity : 0),0)
+  const premium = accepted.reduce((sum,r) => sum + (r.mapped.premiumTables ?? (r.mapped.vendorCategory?.toLowerCase() === 'premium' ? r.mapped.quantity : 0)),0)
   const placed = accepted.reduce((sum,r) => sum + (r.targetIds?.length ?? 0),0)
   const occupied = new Set(Object.values(assignments).map(a => a.tableId))
-  const open = Object.values(tables).filter(t => !occupied.has(t.id))
+  const open = Object.values(tables).filter(t => !t.hold && !occupied.has(t.id))
   const openPremium = open.filter(t => t.premium).length
   const standardShort = Math.max(0, total - premium - (open.length - openPremium))
   const premiumShort = Math.max(0, premium - openPremium)
   const duplicateCount = session?.rows.filter(r => r.conflict?.type === 'duplicate-vendor').length ?? 0
   const suggestions = step === 3 && duplicateCount && session ? additionalOrders(lines, session.rows, Object.values(vendors)) : []
+  const pairs = step === 3 && duplicateCount && session ? splitPairs(lines,session.rows,Object.values(vendors)) : []
   const combined = lines.filter(line => line.combinedInto).length
   const shortfall = [standardShort && (standardShort + ' standard'), premiumShort && (premiumShort + ' premium')].filter(Boolean).join(' and ')
   const tooMany = total > 5000 || rosterSize + accepted.length > 5000
-  const canApply = Boolean(!tooMany && session && confirmed && csvImportModule.isReadyToApply(session))
+  const proposals = step === 3 ? reconcile(lines,vendors,tables,assignments) : []
+  const canApply = Boolean(!tooMany && confirmed && (accepted.length ? session && csvImportModule.isReadyToApply(session) :
+    changes.length && !summary?.conflictRows))
+  const describe = (v:BookingChange['before']) => needs(v,false) + ' standard, ' + needs(v,true) + ' premium · ' + v.paymentStatus
   function apply() {
-    if (!canApply || !useEditorStore.getState().applyImport()) {
+    if (!canApply || !useEditorStore.getState().applyImport(changes)) {
       setConfirmed(false)
       return setError('The floor plan changed. Review the updated rows before applying.')
     }
@@ -268,7 +295,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
     setSource(empty)
     setText('')
     setStructuredRows([])
-    setResult(`${accepted.length} vendors added · ${total} tables requested · ${placed} placed · ${total - placed} still needed`)
+    setResult((changes.length ? changes.length + ' updated · ' : '') + `${accepted.length} vendors added · ${total} tables requested · ${placed} placed · ${total - placed} still needed`)
     setStep(4)
   }
 
@@ -328,6 +355,14 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
               <div className="min-w-0 flex-1"><strong className="block truncate">{filename || 'Square, WooCommerce, Shopify or your own site'}</strong>
                 <p className="mt-1 text-xs text-slate-600">CSV, TSV or Excel (.xlsx, first worksheet) · 10 MB · 5,000 rows</p></div>
             </div>
+            {/^private\/admin\/[^/]+$/.test(getFloorplannerStorageNamespace()) && !text && <details className="rounded-lg border p-3">
+              <summary className="cursor-pointer font-semibold">Kansas Card Show registrations</summary>
+              <p className="my-2 text-sm">Enter WooCommerce product IDs for this show’s tables only. Review variations, deposits and refunds in the preview. This reads orders without changing them.</p>
+              <form className="flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();void pull(String(new FormData(e.currentTarget).get('products')))}} >
+                <input name="products" placeholder="Product IDs" aria-label="WooCommerce product IDs" maxLength={200} className={input} required/>
+                <button className={button} disabled={loading}>{loading?'Reading orders…':'Get registrations'}</button>
+              </form>
+            </details>}
             {filename ? <button className={button} onClick={() => {
               setText('');setFilename('');setError('');setSource(empty);setLines([])
             }}>Clear file</button> : <label className="block font-medium">Or paste rows with column headers
@@ -366,6 +401,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
                 <option value="">Leave blank</option><option>8ft</option><option>6ft</option><option>4ft</option></select></label>
             </div>
           </details>
+          <p className="text-xs text-slate-600">Auto-assignment uses the earliest registration first. {mapping.registered ? source.rows.filter(r => !valueOf(r,mapping.registered)).length + ' missing dates.' : 'No registration date matched.'} Undated bookings follow in roster order.</p>
           {mapping.tableNumber && <label className="block"><input type="checkbox" checked={useLabels}
             onChange={e => {setUseLabels(e.target.checked);setOneEach(false)}}/> Use table labels to place vendors. Leave unchecked to import the roster only.</label>}
           {!mapping.quantity && <div className="rounded-lg bg-amber-50 p-3 text-amber-900">{useLabels && mapping.tableNumber
@@ -405,6 +441,29 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
             </p>}
           </div>
           <p className="text-xs text-slate-600">{event && <strong>{event} · </strong>}{source.rowCount - lines.length} filtered out by show or product. The planner skips matching orders, emails and public names. Check repeat bookings before applying. Edits reset conflict choices.</p>
+          {proposals.length > 0 && <section className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-slate-900">
+            <h3 className="font-semibold">Changes to existing bookings</h3>
+            <p className="mb-2 text-xs">Only selected updates are applied. Existing seats stay assigned. A missing order never cancels a booking.</p>
+            <div className="max-h-56 divide-y overflow-auto">{proposals.map(({vendor,change,reason,records})=>
+              <label key={vendor.id} className="flex items-start gap-2 py-2">
+                {change && <input type="checkbox" aria-label={'Update '+vendorDisplayName(vendor)}
+                  checked={changes.some(c=>c.before===vendor)} onChange={e=>{
+                    setChanges(e.target.checked ? [...changes,change] : changes.filter(c=>c.before!==vendor))
+                    setConfirmed(false)
+                  }}/>}
+                <span><strong>{vendorDisplayName(vendor)}</strong> · {reason}
+                  <span className="block text-xs">Rows {records.join(', ')} · {describe(vendor)} {change && <>→ {describe(change.after)}</>}</span>
+                </span>
+              </label>)}</div>
+          </section>}
+          {pairs.length>0 && <section className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm">
+            <h3 className="font-semibold">Review split bookings</h3>
+            <p>Combine only if both purchases are for the same vendor and show. Split bookings are placed later. Save a show backup to retain the split.</p>
+            {pairs.map(pair=><div key={pair.first.record} className="flex flex-wrap items-center justify-between gap-2">
+              <span>{pair.first.data.companyName||pair.first.data.vendorName} · {pair.standard} standard + {pair.premium} premium</span>
+              <button className={button} onClick={()=>stage(combineSplit(lines,pair))}>Split booking from rows {pair.first.record} and {pair.second.record}</button>
+            </div>)}
+          </section>}
           {suggestions.length > 0 && <section aria-label="Additional orders" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs">
             <h3 className="font-semibold">Check additional orders</h3>
             <p>These orders match the same name, email, product and tier. Only combine separate purchases for this show. Leave duplicate exports and balance payments skipped.</p>
@@ -440,7 +499,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
               return <div key={record} className="py-3 text-xs">
                 <div className="grid grid-cols-2 items-start gap-2 sm:grid-cols-[1fr_2fr_0.7fr_1fr_1fr_1.5fr]">
                   <div className="min-w-0 break-words">
-                    <label className="flex items-center gap-2 py-1 font-semibold"><input type="checkbox" aria-label={'Include record '+record} checked={!!line.combinedInto || (!line.excluded && !skipped)} disabled={!!line.blocked || skipped || !!line.additionalOrderFingerprints?.length}
+                    <label className="flex items-center gap-2 py-1 font-semibold"><input type="checkbox" aria-label={'Include record '+record} checked={!!line.combinedInto || (!line.excluded && !skipped)} disabled={!!line.blocked || skipped || !!line.premiumTables || !!line.additionalOrderFingerprints?.length}
                       onChange={e => stage(lines.map((item,j) => i === j ? {...item,excluded:!e.target.checked} : item))}/>Row {record}</label>
                     <span className="text-slate-500">{[line.order,line.product,line.variation,line.status].filter(Boolean).join(' · ')}</span>
                   </div>
@@ -450,13 +509,13 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
                     {!data.companyName.trim() && <span className="block break-words font-medium text-amber-800">Personal name · {data.vendorName} {data.vendorLastName}</span>}
                     <span className="break-all text-slate-500">{data.email || 'No email'}</span>
                   </label>
-                  <label>Quantity<input aria-label={'Quantity row '+record} className={input} inputMode="numeric" disabled={line.excluded}
+                  <label>Quantity<input aria-label={'Quantity row '+record} className={input} inputMode="numeric" disabled={line.excluded||!!line.premiumTables}
                     value={data.quantity} onChange={e => update({quantity:e.target.value})}/>
                     <span className="text-slate-500">{data.tableSize}</span></label>
-                  <label>Tier<select aria-label={'Tier row '+record} className={input} value={data.vendorCategory} disabled={line.excluded}
+                  <label>Tier<select aria-label={'Tier row '+record} className={input} value={data.vendorCategory} disabled={line.excluded||!!line.premiumTables}
                     onChange={e => update({vendorCategory:e.target.value})}>
                     {unique([data.vendorCategory,'Standard','Premium']).map(v => <option key={v}>{v}</option>)}
-                  </select>{data.vendorCategory !== 'Check tier' && !/^(premium|standard)$/i.test(data.vendorCategory) && <span className="text-amber-800">Treated as standard</span>}</label>
+                  </select>{line.premiumTables ? <span>{line.premiumTables} premium</span> : data.vendorCategory !== 'Check tier' && !/^(premium|standard)$/i.test(data.vendorCategory) && <span className="text-amber-800">Treated as standard</span>}</label>
                   <label>Payment<select aria-label={'Payment row '+record} className={input} value={data.paymentStatus || 'unknown'} disabled={line.excluded}
                     onChange={e => update({paymentStatus:e.target.value})}>
                     {unique([data.paymentStatus,'unknown','paid','partial','unpaid','comped']).map(v => <option key={v}>{v}</option>)}
@@ -501,7 +560,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
       <footer className="shrink-0 space-y-2 border-t border-slate-200 bg-slate-50 p-3">
         {error && <p role="alert" className="text-sm font-medium text-red-700">{error}</p>}
         {step === 3 && (tooMany ? <p role="alert">Reduce this import to 5,000 requested tables and a roster of at most 5,000 vendors.</p> : summary?.conflictRows ? <p role="status" className="text-amber-900">Resolve or exclude {summary.conflictRows} {summary.conflictRows === 1 ? 'row' : 'rows'} before importing.</p> :
-          accepted.length ? <label className="flex items-start gap-2 text-xs sm:text-sm">
+          accepted.length || changes.length ? <label className="flex items-start gap-2 text-xs sm:text-sm">
             <input type="checkbox" className="mt-1" checked={confirmed} onChange={e => setConfirmed(e.target.checked)}/>
             I checked the show, public names, quantities, tiers, payments and excluded rows. Backups and vendor CSVs contain private data.</label> : <p role="status">No new vendors to import. The roster is unchanged.</p>)}
         <div className={step === 3 ? 'grid grid-cols-2 gap-2 sm:flex sm:items-center sm:justify-between' : 'flex items-center justify-between gap-2'}>
@@ -510,7 +569,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
           {step === 2 && <button className={primary} disabled={loading} onClick={review}>{loading ? 'Checking orders…' : 'Review vendors'}</button>}
           {step === 3 && <>
             <button className={button} onClick={() => useEditorStore.getState().saveLayoutToFile()}>Back up show</button>
-            <button className={button + ' inline-flex items-center justify-center gap-1'} disabled={!canApply} onClick={() => session && downloadCSV('Vendor-Import.csv',plannerCSV(session.rows))}><Download size={14}/>Save CSV</button>
+            <button className={button + ' inline-flex items-center justify-center gap-1'} disabled={!canApply || !accepted.length || !!changes.length || accepted.some(r=>r.mapped.premiumTables)} onClick={() => session && downloadCSV('Vendor-Import.csv',plannerCSV(session.rows))}><Download size={14}/>Save CSV</button>
             <button className={primary} disabled={!canApply} onClick={apply}>Apply import</button>
           </>}
           {step === 4 && <button className={primary + ' ml-auto'} onClick={() => {useEditorStore.getState().setWorkspacePanel('roster');onClose()}}>View roster</button>}

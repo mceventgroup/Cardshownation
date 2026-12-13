@@ -1,3 +1,4 @@
+import { checkpoint, versions } from '../lib/desk-storage'
 import { syncImportedRooms } from '@floorplanner/lib/plan-editing'
 import type { Measurement } from '@floorplanner/domain/types'
 // ─────────────────────────────────────────────────────────────────────────────
@@ -258,7 +259,8 @@ export interface EditorState {
   startImportSession: (source: string | ParsedCSV, mapping?: FieldMapping) => void
   updateImportMapping: (mapping: FieldMapping) => void
   resolveImportConflict: (rowIndex: number, resolution: ConflictResolution) => void
-  applyImport: () => boolean
+  changeBooking: (before:Vendor, after:Vendor) => boolean
+  applyImport: (changes?: import('../domain/operations').BookingChange[]) => boolean
   cancelImport: () => void
 
   // ── Background image actions ────────────────────────────────────────────
@@ -387,6 +389,13 @@ export const useEditorStore = create<EditorState>()(
     dispatch(command) {
       if (get().settings.numberingLocked && (command.type === 'RENUMBER' || command.type === 'RELABEL_TABLE')) return false
       if (!approvePlacement(get(), command)) return false
+      if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined' &&
+        ['APPLY_IMPORT','REMOVE_VENDORS','BATCH_ASSIGN_VENDORS','DELETE_TABLES','DELETE_ROW'].includes(command.type)
+        && !(command.type === 'APPLY_IMPORT' && !command.createdVendors.length && command.changes?.length === 1 && !get().importSession)) {
+        const slice = extractDocumentSlice(get())
+        void checkpoint(slice, slice.settings.eventName + ' · before ' + command.type.toLowerCase().replaceAll('_',' '))
+          .catch(()=>useEditorStore.setState({saveStatus:'error',saveError:'unknown'}))
+      }
       set(state => {
         if (command.type === 'RENUMBER' && command.startTableId !== undefined) {
           const scope = command.scope
@@ -701,6 +710,8 @@ export const useEditorStore = create<EditorState>()(
       const current = get()
       const vendor = current.vendors[id]
       if (!vendor) return
+      if ((vendor.locked || vendor.premiumTables) && (updates.premium !== undefined || updates.tablesNeeded !== undefined)) return
+      if (updates.cases !== undefined && updates.cases < (vendor.casesOut ?? 0)) return
       if (updates.premium !== undefined && updates.premium !== vendor.premium) {
         const mismatches = Object.values(current.vendorAssignments)
           .filter(a => a.vendorId === id && current.tables[a.tableId]?.premium !== updates.premium)
@@ -799,7 +810,8 @@ export const useEditorStore = create<EditorState>()(
       if (!session) return
       const rows = session.rows.map(r => r.rawData)
       get().startImportSession({ headers: Object.keys(rows[0] ?? {}), rows, rowCount: rows.length, parseErrors: [],
-        orderFingerprints: session.rows.map(r => r.mapped.orderFingerprint),
+        registrationTimes: session.rows.map(r => r.mapped.registeredAt),
+          orderFingerprints: session.rows.map(r => r.mapped.orderFingerprint),
         additionalOrderFingerprints: session.rows.map(r => r.mapped.additionalOrderFingerprints) }, mapping)
     },
 
@@ -814,15 +826,28 @@ export const useEditorStore = create<EditorState>()(
       })
     },
 
-    applyImport() {
+    changeBooking(before,after) {
+      return get().dispatch({type:'APPLY_IMPORT',timestamp:Date.now(),importSessionId:createImportSessionId(),
+        createdVendors:[],createdAssignments:[],changes:[{before,after}]})
+    },
+
+    applyImport(changes = []) {
       const state = get()
       const session = state.importSession
-      if (!session || !csvImportModule.isReadyToApply(session)) return false
+      if (!session || session.rows.every(row => row.status === 'skipped')) {
+        if (!changes.length || !state.dispatch({type:'APPLY_IMPORT',timestamp:Date.now(),importSessionId:createImportSessionId(),
+          createdVendors:[],createdAssignments:[],changes})) return false
+        state.cancelImport()
+        return true
+      }
+      if (!csvImportModule.isReadyToApply(session)) return false
 
       // Verify the entire preview again against the current document before any writes.
       const rows = session.rows.map(r => r.rawData)
       const fresh = csvImportModule.buildSession(
         { headers: Object.keys(rows[0]), rows, rowCount: rows.length, parseErrors: [],
+          premiumCounts: session.rows.map(r=>r.mapped.premiumTables),
+          registrationTimes: session.rows.map(r => r.mapped.registeredAt),
           orderFingerprints: session.rows.map(r => r.mapped.orderFingerprint),
           additionalOrderFingerprints: session.rows.map(r => r.mapped.additionalOrderFingerprints) },
         session.fieldMapping, Object.values(state.tables), Object.values(state.vendorAssignments),
@@ -842,6 +867,8 @@ export const useEditorStore = create<EditorState>()(
         }
         const v = checked.mapped
         const vendor: Vendor = {
+          ...(v.premiumTables ? {premiumTables:v.premiumTables}:{}),
+          ...(v.registeredAt == null ? {} : { registeredAt:v.registeredAt }),
           ...(v.orderFingerprint ? { orderFingerprint: v.orderFingerprint } : {}),
           ...(v.additionalOrderFingerprints ? { additionalOrderFingerprints: v.additionalOrderFingerprints } : {}),
           id: createVendorId(), name: v.vendorName, firstName: v.firstName || null, lastName: v.lastName || null,
@@ -862,7 +889,7 @@ export const useEditorStore = create<EditorState>()(
       if (!createdVendors.length) return false
       if (!state.dispatch({
         type: 'APPLY_IMPORT', timestamp: Date.now(), importSessionId: session.id,
-        createdVendors, createdAssignments,
+        createdVendors, createdAssignments, changes,
       })) return false
       state.cancelImport()
       return true
@@ -1118,6 +1145,7 @@ export async function forgetDeviceWorkspace() {
   }, true)
   await Promise.all([
     cleared,
+    versions('clear'),
     typeof indexedDB !== 'undefined' ? planDraft('clear-workspace', namespace) : undefined,
   ])
 }

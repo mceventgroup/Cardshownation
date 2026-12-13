@@ -1,3 +1,5 @@
+import { createHmac,randomUUID } from 'node:crypto'
+import { publicMap,type PublicMapData } from '../../domain/public-map'
 import { neon } from '@neondatabase/serverless'
 import type { DocumentSlice } from '@floorplanner/lib/persistence'
 import { validateDocumentSlice } from '@floorplanner/lib/document-schema'
@@ -83,7 +85,15 @@ export async function ensureCloudLayoutsTable(): Promise<void> {
   `
   await sql`
     alter table floorplanner_cloud_layouts
-    add column if not exists owner_role text
+    add column if not exists owner_role text,
+    add column if not exists collaborators text[] not null default '{}',
+    add column if not exists public_key text,
+    add column if not exists published_map jsonb,
+    add column if not exists published_revision integer
+  `
+  await sql`
+    create unique index if not exists floorplanner_public_key_idx
+    on floorplanner_cloud_layouts (public_key) where public_key is not null
   `
   await sql`
     create index if not exists floorplanner_cloud_layouts_owner_idx
@@ -110,6 +120,7 @@ export async function listCloudLayouts(owner: CloudLayoutOwner): Promise<CloudLa
     from floorplanner_cloud_layouts
     where (owner_user_id = ${owner.userId} and owner_role = ${owner.role})
        or (${canAccessLegacyLayouts} and owner_user_id is null and owner_role is null)
+       or ${owner.userId} = any(collaborators)
     order by saved_at desc, name asc
   `
   return rows as CloudLayoutRow[]
@@ -125,6 +136,7 @@ export async function getCloudLayout(id: string, owner: CloudLayoutOwner): Promi
       and (
         (owner_user_id = ${owner.userId} and owner_role = ${owner.role})
         or (${canAccessLegacyLayouts} and owner_user_id is null and owner_role is null)
+        or ${owner.userId} = any(collaborators)
       )
     limit 1
   `
@@ -208,14 +220,15 @@ export async function upsertCloudLayout(input: {
         revision = revision + 1,
         table_count = ${tableCount},
         vendor_count = ${vendorCount},
-        owner_user_id = ${input.owner.userId},
-        owner_role = ${input.owner.role},
+        owner_user_id = coalesce(owner_user_id, ${input.owner.userId}),
+        owner_role = coalesce(owner_role, ${input.owner.role}),
         saved_at = now()
     where id = ${input.id}
       and revision = ${input.expectedRevision}
       and (
         (owner_user_id = ${input.owner.userId} and owner_role = ${input.owner.role})
         or (${canAccessLegacyLayouts} and owner_user_id is null and owner_role is null)
+        or ${input.owner.userId} = any(collaborators)
       )
     returning id, name, saved_at, revision, table_count, vendor_count
   `
@@ -257,4 +270,52 @@ export async function deleteCloudLayoutsForUser(userId: string): Promise<void> {
     delete from floorplanner_cloud_layouts
     where owner_user_id = ${userId}
   `
+  await sql`update floorplanner_cloud_layouts set collaborators = array_remove(collaborators, ${userId})
+    where ${userId} = any(collaborators)`
+}
+
+type Principal=Pick<CloudLayoutOwner,'userId'|'role'>
+export async function sharing(id:string,owner:Principal) {
+  const sql=getSql()
+  const rows=await sql`select collaborators, public_key, published_map, published_revision, revision
+    from floorplanner_cloud_layouts where id=${id} and owner_user_id=${owner.userId} and owner_role=${owner.role}`
+  return rows[0] as {collaborators:string[];public_key:string|null;published_map:PublicMapData|null;published_revision:number|null;revision:number}|undefined
+}
+
+export async function setCollaborator(id:string,owner:Principal,staff:string,add:boolean) {
+  const sql=getSql()
+  const rows=await sql`update floorplanner_cloud_layouts
+    set collaborators=case when ${add} then array_append(collaborators,${staff}::text)
+      else array_remove(collaborators,${staff}::text) end
+    where id=${id} and owner_user_id=${owner.userId} and owner_role=${owner.role}
+    and (not ${add} or (cardinality(collaborators)<25 and not (${staff}=any(collaborators))))
+    returning id`
+  return rows.length===1
+}
+
+export async function publishLayout(id:string,owner:CloudLayoutOwner,revision:number,previousKey:string|null) {
+  const sql=getSql()
+  const row=await getCloudLayout(id,owner)
+  if(!row?.data || row.revision!==revision) return false
+  const key=previousKey ?? randomUUID()
+  const map=publicMap(row.data,v=>createHmac('sha256',key).update(v).digest('hex').slice(0,20))
+  if(!map.tables.length) return false
+  const rows=await sql`update floorplanner_cloud_layouts
+    set public_key=${key},published_map=${JSON.stringify(map)}::jsonb,published_revision=revision
+    where id=${id} and owner_user_id=${owner.userId} and owner_role=${owner.role} and revision=${revision}
+    and public_key is not distinct from ${previousKey} returning id`
+  return rows.length===1
+}
+
+export async function unpublishLayout(id:string,owner:Principal) {
+  const sql=getSql()
+  await sql`update floorplanner_cloud_layouts set public_key=null,published_map=null,published_revision=null
+    where id=${id} and owner_user_id=${owner.userId} and owner_role=${owner.role}`
+}
+
+export async function publishedMap(key:string) {
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(key) || !isCloudSaveConfigured()) return null
+  const sql=getSql()
+  const rows=await sql`select published_map from floorplanner_cloud_layouts where public_key=${key} limit 1`
+  return (rows[0]?.published_map as PublicMapData|undefined) ?? null
 }

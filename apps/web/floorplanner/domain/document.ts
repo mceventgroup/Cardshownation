@@ -209,6 +209,8 @@ export interface ImportRow {
 }
 
 export interface MappedImportRow {
+  premiumTables?: number
+  registeredAt?: number
   orderFingerprint?: string
   additionalOrderFingerprints?: string[]
   tableNumber: string

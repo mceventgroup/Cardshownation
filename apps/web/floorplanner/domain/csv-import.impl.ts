@@ -321,6 +321,8 @@ export const csvImportModule: CSVImportModule = {
 
       const category = mapping.vendorCategory ? bookingTier(rawData[mapping.vendorCategory] ?? '', mapping.vendorCategory) : ''
       const sharedFields = {
+        premiumTables: parsed.premiumCounts?.[rowIndex],
+        registeredAt: parsed.registrationTimes?.[rowIndex],
         orderFingerprint: parsed.orderFingerprints?.[rowIndex],
         additionalOrderFingerprints: parsed.additionalOrderFingerprints?.[rowIndex],
         firstName,
@@ -339,6 +341,10 @@ export const csvImportModule: CSVImportModule = {
 
       const mapped: MappedImportRow = { tableNumber: rawTableNumber, vendorName, ...sharedFields }
       const errors = csvImportModule.validateRow(rawData, mapping)
+      const split=mapped.premiumTables
+      if ((split!==undefined && (!Number.isInteger(split)||split<1||split>=quantity||rawTableNumber)) ||
+        (category.toLowerCase()==='mixed' && split===undefined))
+        errors.push({field:'vendorCategory',value:category,message:'Review split quantities or select a single tier'})
       if (category === 'Check tier') errors.push({ field: 'vendorCategory', value: category, message: 'Select Standard or Premium for this booking' })
       const identity = { name: vendorName, email, orderFingerprint: mapped.orderFingerprint, additionalOrderFingerprints: mapped.additionalOrderFingerprints }
       const match = bookings.match(identity)
@@ -364,6 +370,8 @@ export const csvImportModule: CSVImportModule = {
             conflict = issue('ambiguous-label', 'More than one table is labeled ' + label + ' on the map.')
           } else if (!table) {
             conflict = issue('table-not-found', 'Table ' + label + ' is missing from the map.')
+          } else if (table.hold) {
+            conflict = issue('already-assigned', 'Table ' + label + ' is held for ' + table.hold.toLowerCase() + ' use.', table.id)
           } else if (occupied.has(table.id)) {
             conflict = issue('already-assigned', 'Table ' + label + ' belongs to ' + occupied.get(table.id) + '.', table.id)
           } else if (Boolean(table.premium) !== (mapped.vendorCategory?.toLowerCase() === 'premium')) {

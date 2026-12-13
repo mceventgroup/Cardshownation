@@ -1,5 +1,6 @@
 'use client'
 
+import { sharedDevice } from '../../lib/desk-storage'
 import { useEditorStore } from '@floorplanner/store/index'
 import { hasPendingEditorChanges } from '@floorplanner/lib/editor-save-state'
 
@@ -38,13 +39,14 @@ export default function StatusBar({ children }: { children: React.ReactNode }) {
   const lastCloudSaveAt = useEditorStore(s => s.lastCloudSaveAt)
   const lastFileSaveAt = useEditorStore(s => s.lastFileSaveAt)
 
-  const unassignedCount = totalCount - assignedCount
-  const percentFilled = totalCount > 0 ? Math.round((assignedCount / totalCount) * 100) : 0
+  const held = useEditorStore(s => Object.values(s.tables).filter(t => t.hold).length)
+  const unassignedCount = totalCount - assignedCount - held
+  const percentFilled = totalCount > held ? Math.round((assignedCount / (totalCount - held)) * 100) : 0
   const sourceLabel = activeDocumentSource === 'cloud'
     ? 'Account'
     : activeDocumentSource === 'file'
       ? 'File'
-      : 'This device'
+      : sharedDevice() ? 'Temporary tab' : 'This device'
   const sourceSaveTime = activeDocumentSource === 'cloud'
     ? formatRelativeTime(lastCloudSaveAt)
     : activeDocumentSource === 'file'
@@ -62,9 +64,10 @@ export default function StatusBar({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 border-t border-slate-200 bg-white px-2 py-1 text-xs font-medium tabular-nums text-slate-700 sm:px-3">
       <div className="flex min-h-7 items-center gap-2 sm:gap-3">
-        <strong>{totalCount} total</strong>
+        {sharedDevice() && <strong className="text-amber-800">Temporary tab</strong>}<strong>{totalCount} total</strong>
         <span className="text-emerald-700">{assignedCount} assigned</span>
         <span>{unassignedCount} open</span>
+        {held > 0 && <span className="text-indigo-700">{held} held</span>}
         <span className="hidden text-amber-800 sm:inline">{premiumCount} premium</span>
         {selectedCount > 0 && <span className="text-blue-700">{selectedCount} selected</span>}
         {totalCount > 0 && <span className="hidden text-slate-500 lg:inline">{percentFilled}% filled</span>}

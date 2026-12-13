@@ -6,6 +6,7 @@ import type {
   VendorId,
 } from './types'
 
+import { needs } from './operations'
 export type TableOrientation = 'horizontal' | 'vertical' | 'square'
 
 /**
@@ -53,9 +54,13 @@ export function autoAssignVendors(
   existingAssignments: Record<string, VendorAssignment>,
 ): AutoAssignResult {
   const occupied = new Map(Object.values(existingAssignments).map(a => [a.tableId, a.vendorId]))
-  const counts = new Map<VendorId, number>()
-  for (const id of occupied.values()) counts.set(id, (counts.get(id) ?? 0) + 1)
-  const ordered = Object.values(tables).sort((a, b) => a.y - b.y || a.x - b.x)
+  const counts = new Map<VendorId, [number,number]>()
+  for (const [table,id] of occupied) {
+    const pair = counts.get(id) ?? [0,0]
+    pair[tables[table]?.premium ? 1 : 0]++
+    counts.set(id,pair)
+  }
+  const ordered = Object.values(tables).filter(t => !t.hold).sort((a, b) => a.y - b.y || a.x - b.x)
   const runs: TableObject[][] = []
   for (const orientation of ['horizontal', 'vertical', 'square'] as const) {
     const group = ordered.filter(t => getTableOrientation(t) === orientation)
@@ -70,15 +75,16 @@ export function autoAssignVendors(
     }
   }
   const result: AutoAssignResult = { assignments: [], unassignedVendors: [], unassignedTables: [] }
-  const remaining = (v: Vendor) => v.tablesNeeded - (counts.get(v.id) ?? 0)
-  const queue = Object.values(vendors).filter(v => remaining(v) > 0).sort((a, b) => remaining(b) - remaining(a))
-  for (const vendor of queue) {
-    const count = vendor.tablesNeeded
-    if (!Number.isSafeInteger(count)) { result.unassignedVendors.push(vendor); continue }
-    const already = counts.get(vendor.id) ?? 0
-    let placed = false
+  const remaining = (v: Vendor) => v.tablesNeeded - (counts.get(v.id)?.[0] ?? 0) - (counts.get(v.id)?.[1] ?? 0)
+  const queue = Object.values(vendors).filter(v => remaining(v) > 0).sort((a, b) =>
+    (a.registeredAt ?? Number.MAX_SAFE_INTEGER) - (b.registeredAt ?? Number.MAX_SAFE_INTEGER))
+  function place(vendor: Vendor, premium: boolean) {
+    const count = needs(vendor,premium)
+    const already = counts.get(vendor.id)?.[premium ? 1 : 0] ?? 0
+    if (!Number.isSafeInteger(count) || count < already || vendor.locked) return false
+    if (count === already) return true
     for (const run of runs) {
-      if (Boolean(run[0].premium) !== Boolean(vendor.premium) || run.length < count) continue
+      if (Boolean(run[0].premium) !== premium || run.length < count) continue
       // Sliding window must contain all of this vendor's earlier placements.
       let own = 0, blocked = 0
       function tally(t: TableObject, delta: number) {
@@ -98,12 +104,17 @@ export function autoAssignVendors(
             paymentStatus: vendor.paymentStatus, tableId: t.id,
           })
         }
-        placed = true
-        break
+        return true
       }
-      if (placed) break
     }
-    if (!placed) result.unassignedVendors.push(vendor)
+    return false
+  }
+  for (const vendor of queue) {
+    const start = result.assignments.length
+    if (!place(vendor,false) || !place(vendor,true)) {
+      for (const a of result.assignments.splice(start)) occupied.delete(a.tableId)
+      result.unassignedVendors.push(vendor)
+    }
   }
   result.unassignedTables = ordered.filter(t => !occupied.has(t.id)).map(t => t.id)
   return result
