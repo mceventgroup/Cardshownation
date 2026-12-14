@@ -312,15 +312,15 @@ export default function EditorShell({
               onClose={() => setPresentationPanel(null)}
             />
           )}
+          {showMode && presentationPanel === 'vendors' && <ShowModeVendorList />}
+          {!showMode && <WorkspaceInspector />}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             <KonvaCanvas />
           </div>
-          {showMode && presentationPanel === 'vendors' && <ShowModeVendorList />}
-          {!showMode && <WorkspaceInspector />}
         </div>
       </div>
       {storageNamespace !== 'e2e-floorplanner' && <WorkspacePrivacy />}
-      {showHelp && <HelpCheatSheetModal onClose={() => setShowHelp(false)} />}
+      {showHelp && <HelpCheatSheetModal startOnGuide onClose={() => setShowHelp(false)} />}
       {showFirstRun && !showMode && (
         <FirstRunModal
           onStart={handleStart}

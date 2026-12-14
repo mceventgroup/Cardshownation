@@ -36,7 +36,7 @@ export default function ShowModeVendorList() {
   const selectedInventoryColor = selectedInventoryKey ? inventoryColorMap.get(selectedInventoryKey) ?? '#2563eb' : null
 
   return (
-    <aside className="absolute inset-y-0 right-0 z-20 flex h-full w-[min(320px,100%)] shrink-0 flex-col border-l border-slate-200 bg-white md:static">
+    <aside className="absolute inset-y-0 left-0 z-20 flex h-full w-[min(320px,100%)] shrink-0 flex-col border-r border-slate-200 bg-white md:static">
       <div className="border-b border-slate-200 p-3 text-sm font-semibold text-slate-700">
         {rows.length} vendor{rows.length === 1 ? '' : 's'}
         {selectedInventoryKey ? ' matching this inventory' : ''}

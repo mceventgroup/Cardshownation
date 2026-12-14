@@ -207,6 +207,7 @@ export interface EditorState {
   // ── Panel actions ──────────────────────────────────────────────────────
   togglePanelCollapsed: (panelId: string) => void
   setGridVisible: (visible: boolean) => void
+  toggleRoomLock: () => void
   setShowMode: (visible: boolean) => void
   setShowCaseHighlights: (visible: boolean) => void
   setShowSectionColors: (visible: boolean) => void
@@ -614,6 +615,16 @@ export const useEditorStore = create<EditorState>()(
         } else {
           state.collapsedPanels.add(panelId)
         }
+      })
+    },
+
+    toggleRoomLock() {
+      const { settings, dispatch } = get()
+      dispatch({
+        type: 'UPDATE_SETTINGS',
+        prev: { roomLocked: settings.roomLocked },
+        next: { roomLocked: !settings.roomLocked },
+        timestamp: Date.now(),
       })
     },
 

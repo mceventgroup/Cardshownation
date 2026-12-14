@@ -20,6 +20,7 @@ export default function RoomPanel() {
     'rounded border border-gray-300 bg-white px-2 py-1 text-xs text-slate-900 placeholder:text-slate-400'
   const room = useEditorStore(selectRoom)
   const settings = useEditorStore(selectSettings)
+  const toggleRoomLock = useEditorStore(s => s.toggleRoomLock)
   const dispatch = useEditorStore(s => s.dispatch)
   const selectedSegmentId = useEditorStore(selectSelectedSegmentId)
   const activeTool = useEditorStore(selectActiveTool)
@@ -393,17 +394,10 @@ export default function RoomPanel() {
             <input
               type="checkbox"
               checked={settings.roomLocked}
-              onChange={e => {
-                dispatch({
-                  type: 'UPDATE_SETTINGS',
-                  prev: { roomLocked: settings.roomLocked },
-                  next: { roomLocked: e.target.checked },
-                  timestamp: Date.now(),
-                })
-              }}
-              className="w-3.5 h-3.5 rounded border-gray-300"
+              onChange={toggleRoomLock}
+              className="h-4 w-4 rounded border-gray-300 accent-blue-700"
             />
-            <span className="text-xs text-gray-500">Lock layout</span>
+            <span className="text-xs font-semibold text-slate-700">Lock room</span>
           </label>
         </div>
         <div className="flex items-center gap-2">
@@ -521,7 +515,7 @@ export default function RoomPanel() {
         <div className="text-xs text-gray-400">
           {activeTool === 'split-room'
             ? 'Click inside a rectangular room segment and drag a divider wall.'
-            : 'Turn off Lock layout to drag an entire room.'}
+            : 'Lock room (L) prevents dragging rooms while you move tables.'}
         </div>
         <details className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
           <summary className="cursor-pointer text-xs font-medium text-slate-600">

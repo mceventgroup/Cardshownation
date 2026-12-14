@@ -416,6 +416,75 @@ test('vendor sidebar preserves filters and sorting while the map stays full heig
   await page.screenshot({ path: 'test-results/vendor-sidebar.png' });
 });
 
+test('shortcuts open beside Review and keep the current tool and room lock intact', async ({ page }) => {
+  await openEditor(page);
+  const tasks = page.getByRole('navigation', { name: 'Floor planner tasks' });
+  const shortcuts = tasks.getByRole('button', { name: 'Keyboard shortcuts' });
+  const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  const lock = page.getByRole('button', { name: 'Lock room' });
+  await page.getByRole('button', { name: 'Add table', exact: true }).click();
+  for (const width of [1440, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const review = (await tasks.getByRole('button', { name: 'Review' }).boundingBox())!;
+    const button = (await shortcuts.boundingBox())!;
+    expect(button.x).toBeCloseTo(review.x + review.width);
+    expect(button.y).toBe(review.y);
+    expect(button.x + button.width).toBeLessThanOrEqual(width);
+    await shortcuts.click();
+    await expect(dialog.getByText('Lock or unlock room dragging')).toBeVisible();
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.keyboard.press('l');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(shortcuts).toBeFocused();
+    await expect(lock).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('button', { name: 'Add table', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  }
+  await page.keyboard.press('?');
+  await dialog.getByRole('button', { name: 'Planner guide' }).click();
+  await page.getByRole('dialog', { name: 'Planner guide' }).getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('textbox', { name: 'Floor plan title' }).fill('Hall');
+  await page.keyboard.press('l');
+  await expect(lock).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('room lock follows left-hand panels, undo, redo and reload', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openEditor(page);
+  const lock = page.getByRole('button', { name: 'Lock room' });
+  const checkbox = page.getByRole('checkbox', { name: 'Lock room' });
+  const panel = page.getByRole('complementary');
+  const canvas = page.locator('.konvajs-content');
+  await lock.click();
+  await expect(lock).toHaveText('Room locked');
+  for (const name of ['Vendors', 'Review', 'Venue']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(panel).toBeVisible();
+    expect((await panel.boundingBox())!.x).toBe(0);
+    await expect.poll(async () => (await canvas.boundingBox())?.x).toBe((await panel.boundingBox())!.width);
+    await expect(lock).toHaveAttribute('aria-pressed', 'true');
+  }
+  await expect(checkbox).toBeChecked();
+  await checkbox.uncheck();
+  await expect(lock).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Control+z');
+  await expect(checkbox).toBeChecked();
+  await page.keyboard.press('Control+Shift+Z');
+  await expect(checkbox).not.toBeChecked();
+  await page.keyboard.press('l');
+  await expect(checkbox).toBeChecked();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved on this device', { exact: true }).first()).toBeVisible();
+  await openEditor(page);
+  await expect(lock).toHaveAttribute('aria-pressed', 'true');
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.getByRole('button', { name: 'Vendors', exact: true }).click();
+  await expect(panel).toBeVisible();
+  expect((await panel.boundingBox())!.x).toBe(0);
+  await page.getByRole('button', { name: 'Close panel' }).click();
+  await expect(panel).toBeHidden();
+});
+
 test('task tabs and canvas tools stay pinned while scrolling to the footer', async ({ page }) => {
   await openEditor(page);
   await page.getByRole('button', { name: 'Venue', exact: true }).click();
@@ -442,7 +511,7 @@ test('task tabs and canvas tools stay pinned while scrolling to the footer', asy
     const toolRow = (await tools.boundingBox())!;
     await expect.poll(async () => (await closePanel.boundingBox())!.y).toBeGreaterThanOrEqual(toolRow.y + toolRow.height);
     await closePanel.click();
-    await tools.getByRole('button', { name: 'Room' }).click();
+    await tools.getByRole('button', { name: 'Room', exact: true }).click();
   }
 });
 

@@ -54,7 +54,7 @@ export function useKeyboardShortcuts() {
       const target = e.target as HTMLElement
       if (e.defaultPrevented || e.altKey || useEditorStore.getState().showMode) return
       if (target.closest('[role="dialog"]') || document.querySelector('dialog[open], [aria-modal="true"], [role="menu"]')) return
-      if (target.closest('input, textarea, select, [contenteditable="true"]') && e.key !== 'Escape') return
+      if (target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable="true"]') && e.key !== 'Escape') return
 
       const ctrl = e.ctrlKey || e.metaKey
 
@@ -64,7 +64,7 @@ export function useKeyboardShortcuts() {
         return
       }
 
-      if ((ctrl && e.key === 'y') || (ctrl && e.shiftKey && e.key === 'z')) {
+      if (ctrl && (e.key === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
         e.preventDefault()
         if (canRedo) redo()
         return
@@ -176,6 +176,10 @@ export function useKeyboardShortcuts() {
       }
 
       if (ctrl && e.key !== 'a') return
+      if (e.key === 'l') {
+        if (!e.repeat) useEditorStore.getState().toggleRoomLock()
+        return
+      }
       if (e.key === 's' || e.key === 'Escape') {
         setActiveTool('select')
         if (e.key === 'Escape') useEditorStore.getState().setWorkspacePanel(null)

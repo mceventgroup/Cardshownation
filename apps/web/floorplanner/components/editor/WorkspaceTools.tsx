@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { Armchair, Grid2X2, Hand, Hash, MousePointer2, Pencil, Plus, Rows3, Ruler, X } from 'lucide-react'
+import { Armchair, Grid2X2, Hand, Hash, Keyboard, Lock, LockOpen, MousePointer2, Pencil, Plus, Rows3, Ruler, X } from 'lucide-react'
 import { useEditorStore, selectSelectedRowId, type ActiveTool, type WorkspacePanel, type WorkspaceTab } from '@floorplanner/store/index'
 import { vendorDisplayName } from '@floorplanner/lib/vendor-resolution'
 import { holdReasons, type TableHold, type VendorId } from '@floorplanner/domain/types'
@@ -31,17 +31,23 @@ const panels: Record<WorkspacePanel, string> = {
 }
 const control = 'inline-flex min-h-9 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-transparent px-2 text-xs sm:gap-1.5 sm:text-[13px] font-semibold text-slate-700 hover:bg-slate-100 aria-pressed:border-blue-200 aria-pressed:bg-blue-50 aria-pressed:text-blue-700 aria-expanded:border-blue-200 aria-expanded:bg-blue-50 aria-expanded:text-blue-700 sm:px-3'
 
-export function WorkspaceTabs() {
+export function WorkspaceTabs({ onShortcuts }: { onShortcuts: () => void }) {
   const tab = useEditorStore(s => s.workspaceTab)
   const change = useEditorStore(s => s.setWorkspaceTab)
   return (
     <nav aria-label="Floor planner tasks" className="order-last flex w-full self-stretch md:order-none md:w-auto">
       {(Object.keys(tabs) as WorkspaceTab[]).map(key => (
         <button key={key} aria-current={key === tab ? 'page' : undefined} onClick={() => change(key)}
-          className={`min-h-10 flex-1 border-b-[3px] px-2 pt-0.5 text-[13px] font-semibold lg:px-4 ${key === tab ? 'border-cyan-300 bg-slate-800 text-white' : 'border-transparent text-slate-300 hover:bg-slate-800 hover:text-white'}`}>
+          className={`min-h-10 flex-1 border-b-[3px] px-1 pt-0.5 text-[13px] font-semibold sm:px-2 lg:px-4 ${key === tab ? 'border-cyan-300 bg-slate-800 text-white' : 'border-transparent text-slate-300 hover:bg-slate-800 hover:text-white'}`}>
           {tabs[key]}
         </button>
       ))}
+      <button type="button" onClick={onShortcuts} aria-label="Keyboard shortcuts" aria-haspopup="dialog"
+        aria-keyshortcuts="Shift+/" title="Keyboard shortcuts (?)"
+        className="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 px-2 text-[13px] font-semibold text-slate-300 hover:bg-slate-800 hover:text-white lg:px-3">
+        <Keyboard size={18} aria-hidden />
+        <span className="hidden lg:inline">Shortcuts</span>
+      </button>
     </nav>
   )
 }
@@ -123,6 +129,8 @@ export function WorkspaceTools({ selectionActions, historyActions }: { selection
   const tab = useEditorStore(s => s.workspaceTab)
   const tool = useEditorStore(s => s.activeTool)
   const [desk,setDesk] = useState(false)
+  const roomLocked = useEditorStore(s => s.settings.roomLocked)
+  const toggleRoomLock = useEditorStore(s => s.toggleRoomLock)
   const selected = useEditorStore(s => [...s.selectedIds].filter(id => s.tables[id]).length)
   const placing = tool === 'place-table' || tool === 'place-row'
   return (
@@ -130,6 +138,13 @@ export function WorkspaceTools({ selectionActions, historyActions }: { selection
       <div role="toolbar" aria-label="Canvas navigation" className="flex flex-wrap items-center gap-0.5 px-1.5 py-1 sm:gap-1 sm:px-3 sm:py-1.5">
         <Tool tool="select" label="Select" shortcut="S" icon={MousePointer2} />
         <Tool tool="hand" label="Hand" shortcut="H" icon={Hand} />
+        <button type="button" aria-pressed={roomLocked} aria-label="Lock room" aria-keyshortcuts="L"
+          title={roomLocked ? 'Unlock room dragging (L)' : 'Keep rooms in place while moving tables (L)'}
+          onClick={toggleRoomLock}
+          className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 aria-pressed:border-blue-700 aria-pressed:bg-blue-700 aria-pressed:text-white sm:px-3 sm:text-[13px]">
+          {roomLocked ? <Lock size={15} aria-hidden /> : <LockOpen size={15} aria-hidden />}
+          {roomLocked ? 'Room locked' : 'Lock room'}
+        </button>
         <span className="mx-1 h-5 border-l border-slate-200" />
         {tab === 'venue' && <>
           <PanelButton name="room" /><PanelButton name="doors" /><PanelButton name="zones" />
@@ -222,7 +237,7 @@ export function WorkspaceInspector() {
   const generation = useEditorStore(s => s.documentGeneration)
   return (
     <aside id="workspace-panel" aria-label={panel ? panels[panel] : undefined}
-      className={panel ? `absolute bottom-0 right-0 z-20 flex shrink-0 flex-col border-l border-slate-200 bg-white shadow-xl md:static md:z-auto md:h-full md:w-[310px] md:shadow-none lg:w-[340px] ${usingMap ? 'h-1/3 w-full' : 'top-0 w-[min(100%,340px)]'}` : 'hidden'}>
+      className={panel ? `absolute bottom-0 left-0 z-30 flex shrink-0 flex-col border-r border-slate-200 bg-white shadow-xl md:static md:z-auto md:h-full md:w-[310px] md:shadow-none lg:w-[340px] ${usingMap ? 'h-1/3 w-full' : 'top-0 w-[min(100%,340px)]'}` : 'hidden'}>
       <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-1">
         <h2 className="text-sm font-semibold text-slate-900">{panel === 'roster' ? 'Assignments' : panel && panels[panel]}</h2>
         <button aria-label="Close panel" className={control} onClick={() => setPanel(null)}><X size={17} aria-hidden /></button>
