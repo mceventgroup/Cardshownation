@@ -242,13 +242,13 @@ export default function Toolbar({ theme, onToggleTheme, navigation }: ToolbarPro
             className="my-2 inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-slate-700 px-2 text-xs font-semibold hover:bg-slate-800 aria-expanded:bg-slate-800">
             Project <ChevronDown size={14} aria-hidden />
           </button>
-          <label className="min-w-0 flex-1 px-1 2xl:max-w-[36%]">
+          <label className="min-w-0 flex-1 px-1 md:max-w-60">
             <span className="sr-only">Floor plan title</span>
             <input id="floorplanner-title" type="text" value={settings.eventName} onChange={e => updateTitle(e.target.value)}
               placeholder="Untitled floor plan" title={settings.eventName}
               className="w-full truncate rounded-md border border-transparent bg-transparent px-1 py-1.5 text-sm font-semibold text-white placeholder:text-slate-400 hover:border-slate-700 focus:border-cyan-400 focus:outline-none" />
           </label>
-          <WorkspaceTabs />
+          <WorkspaceTabs onShortcuts={openHelp} />
           <div className="flex shrink-0 items-center gap-1 sm:gap-1.5 md:ml-auto">
             <span role="status" className={`hidden px-2 text-xs xl:inline ${saveStatus === 'error' || cloudSaveStatus === 'error' ? 'text-rose-300' : hasPendingChanges ? 'text-amber-200' : 'text-emerald-300'}`}>
               {saveIndicator}
