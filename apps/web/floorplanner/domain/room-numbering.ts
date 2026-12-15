@@ -284,31 +284,39 @@ function getPerimeterMetrics(
 
 export function sortTablesInSnakeOrder<T extends TableGeometry>(
   tables: T[],
+  entry?: Point,
 ): T[] {
   if (tables.length === 0) return []
 
-  const sorted = [...tables].sort((a, b) => a.y - b.y || a.x - b.x)
-  const tolerance = Math.max(24, Math.min(...sorted.map(table => table.height)) * 0.8)
-  const rows: T[][] = []
-  let currentRow: T[] = [sorted[0]]
-  let rowY = sorted[0].y
+  // A rotated table's anchor may be on the opposite side of the row.
+  // Compare rendered centers and keep the tolerance below one table depth.
+  const sorted = tables.map(table => ({ table, ...getTableCenter(table) }))
+    .sort((a, b) => a.y - b.y || a.x - b.x)
+  const tolerance = Math.min(...tables.map(table => Math.min(table.width, table.height))) * 0.7
+  const rows: (typeof sorted)[] = []
+  for (const item of sorted) {
+    const row = rows.at(-1)
+    if (!row || item.y - row[0].y > tolerance) rows.push([item])
+    else row.push(item)
+  }
+  for (const row of rows) row.sort((a, b) => a.x - b.x || a.y - b.y)
 
-  for (let i = 1; i < sorted.length; i++) {
-    const table = sorted[i]
-    if (Math.abs(table.y - rowY) <= tolerance) {
-      currentRow.push(table)
-      continue
-    }
-    rows.push(currentRow)
-    currentRow = [table]
-    rowY = table.y
+  // Enter at the nearest of the four corners so a custom perimeter start
+  // doesn't force a walk back across the room. Prefer top left on ties.
+  let fromRight = false
+  if (entry) {
+    const ends = [rows[0], rows[rows.length - 1]]
+    const distance = (row: typeof sorted) => Math.min(
+      getDistanceBetweenPoints(entry, row[0]), getDistanceBetweenPoints(entry, row[row.length - 1]),
+    )
+    if (distance(ends[1]) < distance(ends[0])) rows.reverse()
+    const first = rows[0]
+    fromRight = getDistanceBetweenPoints(entry, first[first.length - 1]) < getDistanceBetweenPoints(entry, first[0])
   }
 
-  rows.push(currentRow)
-
   return rows.flatMap((row, index) => {
-    const ordered = [...row].sort((a, b) => a.x - b.x)
-    return index % 2 === 0 ? ordered : ordered.reverse()
+    if ((index % 2 === 0) === fromRight) row.reverse()
+    return row.map(item => item.table)
   })
 }
 
@@ -377,6 +385,10 @@ export function sortTablesByDirection<T extends TableGeometry>(
   if (tables.length === 0) return []
 
   switch (direction) {
+    case 'snake':
+      return sortTablesInSnakeOrder(tables)
+    case 'perimeter-snake':
+      return sortPerimeterThenRows(tables)
     case 'rtl':
       return sortTablesHorizontally(tables, 'desc')
     case 'ttb':
@@ -525,12 +537,25 @@ function buildRectZoneFromTables<T extends TableGeometry>(
   }
 }
 
+function sortPerimeterThenRows<T extends TableGeometry>(
+  tables: T[],
+  zone?: Pick<RoomZone, 'bounds' | 'polygon'> | null,
+  startTable: T | null = null,
+): T[] {
+  const perimeter = sortTablesForRoom(tables, zone, 'cw', startTable, true)
+  if (perimeter.length === tables.length) return perimeter
+  const outside = new Set(perimeter)
+  const inside = tables.filter(table => !outside.has(table))
+  return [...perimeter, ...sortTablesInSnakeOrder(inside, getTableCenter(perimeter[perimeter.length - 1]))]
+}
+
 function sortTablesForRenumbering<T extends TableGeometry>(
   tables: T[],
   direction: TableNumberingDirection,
   zone?: Pick<RoomZone, 'bounds' | 'polygon'> | null,
   startTable: T | null = null,
 ): T[] {
+  if (direction === 'perimeter-snake') return sortPerimeterThenRows(tables, zone, startTable)
   if (direction === 'cw' || direction === 'ccw') {
     return sortTablesForRoom(tables, zone, direction, startTable)
   }

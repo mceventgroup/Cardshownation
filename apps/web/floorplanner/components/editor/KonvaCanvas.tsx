@@ -56,7 +56,7 @@ import { useWarnings } from '@floorplanner/hooks/useWarnings'
 import type { LayoutWarning, WarningSeverity } from '@floorplanner/domain/warnings'
 import { getDefaultRoomId, getRoomIdForPoint, getRoomLabel, getRoomZones } from '@floorplanner/domain/room-numbering'
 import { applyRoomSplit, buildRoomSplitPreview, findRoomSegmentAtPoint } from '@floorplanner/domain/room-splitting'
-import { buildShowInventoryOptions, vendorHasInventory } from '@floorplanner/lib/show-inventory'
+import { buildShowInventoryOptions, vendorHasInventory, rosterInventory } from '@floorplanner/lib/show-inventory'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TYPES
@@ -197,6 +197,7 @@ export default function KonvaCanvas() {
   const panLocked = showMode || activeTool === 'hand'
   const setActiveTool = useEditorStore(s => s.setActiveTool)
   const [recentlyAssignedTableIds, setRecentlyAssignedTableIds] = useState<Set<string>>(new Set())
+  const placementWarning = useEditorStore(s => s.placementWarning)
   const [assignmentHint, setAssignmentHint] = useState<string | null>(null)
   const placementClickHandledRef = useRef(false)
 
@@ -727,7 +728,7 @@ export default function KonvaCanvas() {
     const ids = [...new Set(tableIds)].filter(id => state.tables[id] && byTable.get(id as TableId)?.vendorId !== vendor.id) as TableId[]
     if (!ids.length) return
     const applied = dispatch({
-      type: 'BATCH_ASSIGN_VENDORS',
+      type: 'BATCH_ASSIGN_VENDORS', manualPlacement: true,
       createdAssignments: ids.map(tableId => ({
         id: createAssignmentId(), tableId, layoutId: DRAFT_LAYOUT_ID,
         vendorId: vendor.id, vendorName: vendor.companyName || vendor.name,
@@ -1647,12 +1648,13 @@ export default function KonvaCanvas() {
     [activeRoomId, tableList],
   )
   const hoveredAssignment = hoveredTableId ? assignmentMap.get(hoveredTableId) ?? null : null
+  const hoveredInventory = !showMode && hoveredAssignment ? rosterInventory(vendorsRecord[hoveredAssignment.vendorId]) : null
   const hoveredTable = hoveredTableId ? tables[hoveredTableId] ?? null : null
   const hoveredTableTooltipStyle = useMemo(() => {
     if (!hoveredTable) return null
 
     const TOOLTIP_WIDTH = 220
-    const TOOLTIP_HEIGHT = 84
+    const TOOLTIP_HEIGHT = hoveredInventory ? 132 : 84
     const OFFSET_X = 18
     const OFFSET_Y = 14
     const EDGE_PADDING = 12
@@ -1683,7 +1685,7 @@ export default function KonvaCanvas() {
     }
 
     return { left, top, maxWidth: TOOLTIP_WIDTH }
-  }, [hoveredTable, stagePos.x, stagePos.y, stageScale, stageSize.height, stageSize.width])
+  }, [hoveredTable, hoveredInventory, stagePos.x, stagePos.y, stageScale, stageSize.height, stageSize.width])
 
   const zoomBy = useCallback((factor: number) => {
     followFit.current = false
@@ -1793,7 +1795,7 @@ export default function KonvaCanvas() {
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
-  const hint = placementError ?? assignmentHint ?? (
+  const hint = placementError ?? assignmentHint ?? placementWarning ?? (
     activeTool === 'measure' ? (measurementPreview ? 'Choose the endpoint. Hold Shift for a straight line.' : 'Choose the start of your measurement.')
     : activeVendorId ? 'Click a table to assign this vendor. Esc to finish.'
     : panLocked ? 'Drag to pan. Choose Select to move tables.'
@@ -2067,7 +2069,7 @@ export default function KonvaCanvas() {
       {!showMode && (
         <>
           {hint && (
-            <div className={`pointer-events-none absolute left-2 top-2 z-10 max-w-[min(390px,calc(100%-16px))] rounded-lg border bg-white/95 px-3 py-2 text-xs shadow-sm ${placementError ? 'border-amber-300 text-amber-900' : 'border-slate-200 text-slate-700'}`} role="status">
+            <div className={`pointer-events-none absolute left-2 top-2 z-10 max-w-[min(390px,calc(100%-16px))] rounded-lg border bg-white/95 px-3 py-2 text-xs shadow-sm ${placementError || placementWarning ? 'border-amber-300 text-amber-900' : 'border-slate-200 text-slate-700'}`} role="status">
               {hint}
             </div>
           )}
@@ -2120,6 +2122,7 @@ export default function KonvaCanvas() {
       {hoveredTable && hoveredTableTooltipStyle && (
         <div className="pointer-events-none absolute z-20 rounded-2xl border border-slate-200 bg-white/95 px-3 py-2 text-xs text-slate-700 shadow-lg backdrop-blur-sm" style={hoveredTableTooltipStyle}>
           <div className="font-semibold text-slate-900">{hoveredAssignment?.vendorName ?? 'Open table'}</div>
+          {hoveredInventory && <div className="line-clamp-3 break-words text-teal-800">{hoveredInventory}</div>}
           <div>Table {hoveredTable.displayId}</div>
           <div>{hoveredTable.shape === 'round' ? 'Round' : 'Rectangle'}{hoveredTable.premium ? ' · Premium' : ''}</div>
         </div>

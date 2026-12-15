@@ -248,13 +248,13 @@ test('temporary workspace discards device drafts and versions on reload',async({
   await expect(desk).not.toContainText('Private test')
 })
 
-test('section numbering follows inward rings and keeps the chosen direction after reassignment and reload', async ({ page }) => {
+async function seedNumberingGrid(page: import("@playwright/test").Page, size: number) {
   const { DEFAULT_SETTINGS } = await import('../apps/web/floorplanner/lib/defaults');
-  await page.addInitScript(settings => {
+  await page.addInitScript(({ settings, size }) => {
     const key = 'floorplanner:e2e-floorplanner:layout';
     if (localStorage.getItem(key)) return;
-    const tables = Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`t${index}`, {
-      id: `t${index}`, x: 50 + index % 3 * 100, y: 50 + Math.floor(index / 3) * 100,
+    const tables = Object.fromEntries(Array.from({ length: size * size }, (_, index) => [`t${index}`, {
+      id: `t${index}`, x: 50 + index % size * 100, y: 50 + Math.floor(index / size) * 100,
       width: 20, height: 20, rotation: 0, shape: 'rectangle', roomId: 'R1', tableNumber: index + 1,
       displayId: String(index + 1), label: String(index + 1), labelOverridden: false, rowId: null,
       sectionId: 'a', order: index, premium: false,
@@ -263,7 +263,37 @@ test('section numbering follows inward rings and keeps the chosen direction afte
       tables, rows: {}, sections: { a: { id: 'a', name: 'Section A', color: '#22c55e', order: 0 } },
       vendors: {}, vendorAssignments: {}, doors: {}, backgroundImages: {}, settings, room: null,
     } }));
-  }, DEFAULT_SETTINGS);
+  }, { settings: DEFAULT_SETTINGS, size });
+}
+
+test('perimeter and snake routes preview separately and persist after applying', async ({ page }) => {
+  await seedNumberingGrid(page, 5);
+  const openZones = async () => {
+    await openEditor(page);
+    await page.getByRole('button', { name: 'Venue', exact: true }).click();
+    await page.getByRole('button', { name: 'Zones', exact: true }).click();
+  };
+  await openZones();
+  const direction = page.getByRole('combobox', { name: 'Numbering Direction' });
+  await direction.selectOption('perimeter-snake');
+  await page.getByRole('button', { name: 'Preview All Sections' }).click();
+  const labels = page.getByRole('img', { name: 'Proposed table numbering path' }).locator('text');
+  await expect(labels.nth(6)).toHaveText('A17');
+  await expect(labels.nth(13)).toHaveText('A20');
+  await expect(labels.nth(11)).toHaveText('A22');
+  await page.getByLabel('Preview direction').selectOption('snake');
+  await expect(page.getByLabel('Starting table')).toBeDisabled();
+  await expect(labels.nth(6)).toHaveText('A09');
+  await page.getByLabel('Preview direction').selectOption('perimeter-snake');
+  await page.getByRole('button', { name: 'Apply numbering' }).click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('floorplanner:e2e-floorplanner:layout')!).data.tables.t13.displayId)).toBe('A20');
+  await openZones();
+  await expect(direction).toHaveValue('perimeter-snake');
+  await expect(page.getByLabel('Saved numbering for Section A')).toContainText('Perimeter + snake rows');
+});
+
+test('section numbering follows inward rings and keeps the chosen direction after reassignment and reload', async ({ page }) => {
+  await seedNumberingGrid(page, 3);
   const savedLabels = () => page.evaluate(() => {
     const data = JSON.parse(localStorage.getItem('floorplanner:e2e-floorplanner:layout')!).data;
     return Array.from({ length: 9 }, (_, index) => data.tables[`t${index}`].displayId);
@@ -342,6 +372,49 @@ test("floor planner project and vendor workflows stay understandable", async ({ 
   await expect(page.getByRole("button", { name: "Select", exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole("button", { name: "Vendors", exact: true }).click();
   await expect(page.getByText("Assigning: River City Cards")).toBeHidden();
+});
+
+test('inventory filters combine with premium and a vacant table accepts a tier mismatch without a prompt', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const { DEFAULT_SETTINGS } = await import('../apps/web/floorplanner/lib/defaults');
+  await page.addInitScript(settings => {
+    const vendors = Object.fromEntries([
+      ['alpha', 'Raw Pokemon, Graded Pokémon'], ['beta', 'Graded Sports Cards'], ['mixed', 'Pokémon, Sports Memorabilia'],
+    ].map(([id, inventory]) => [id, { id, name: id, inventory, tablesNeeded: 1, premium: id !== 'alpha',
+      category: null, paymentStatus: 'unknown', notes: null, cases: 0 }]));
+    const t = { id:'t', roomId:'R1', tableNumber:1, displayId:'1', label:'1', labelOverridden:false,
+      x:80, y:80, width:96, height:30, rotation:0, shape:'rectangle', rowId:null, sectionId:null, order:1, premium:false };
+    localStorage.setItem('floorplanner:e2e-floorplanner:layout', JSON.stringify({version:1, savedAt:new Date().toISOString(),
+      data:{tables:{t}, rows:{}, sections:{}, vendors, vendorAssignments:{}, doors:{}, backgroundImages:{}, settings, room:null}}));
+  }, DEFAULT_SETTINGS);
+  await openEditor(page);
+  await page.getByRole('button', {name:'Vendors', exact:true}).click();
+  const panel = page.getByLabel('Vendor assignment panel', {exact:true});
+  const results = panel.getByLabel('Vendor results').getByRole('button');
+  await panel.getByRole('checkbox', {name:'Pokémon'}).check();
+  await expect(results).toHaveCount(2);
+  await panel.getByRole('checkbox', {name:'Premium only'}).check();
+  await expect(results).toHaveCount(1);
+  await expect(results).toContainText('Pokémon, Sports Memorabilia');
+  await panel.getByRole('checkbox', {name:'Sports'}).check();
+  await expect(results).toHaveCount(2);
+  await panel.getByRole('checkbox', {name:'Pokémon'}).uncheck();
+  await panel.getByRole('button', {name:'Full roster'}).click();
+  const dialog = page.getByRole('dialog', {name:'Full vendor roster'});
+  await expect(dialog.getByRole('checkbox', {name:'Sports', exact:true})).toBeChecked();
+  await dialog.getByRole('button', {name:'Back to map'}).click();
+  await results.filter({hasText:'Graded Sports Cards'}).click();
+  const prompts: string[] = [];
+  page.on('dialog', async d => { prompts.push(d.message()); await d.dismiss(); });
+  await page.keyboard.press('0');
+  const canvas = page.locator('.konvajs-content');
+  await canvas.click();
+  await expect(page.getByText(/Assigned.*Standard table for premium/)).toBeVisible();
+  await expect(results.filter({hasText:'Graded Sports Cards'})).toContainText('1/1 assigned');
+  await expect(page.getByText('Graded Sports Cards', {exact:true}).last()).toBeVisible();
+  await page.getByRole('button', {name:'Undo', exact:true}).click();
+  await expect(results.filter({hasText:'Graded Sports Cards'})).toContainText('0/1 assigned');
+  expect(prompts).toEqual([]);
 });
 
 test('vendor sidebar preserves filters and sorting while the map stays full height', async ({ page }) => {

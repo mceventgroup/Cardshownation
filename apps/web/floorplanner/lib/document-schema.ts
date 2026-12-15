@@ -313,7 +313,7 @@ function parseRoom(value: unknown, label: string): CompositeRoom | null {
 }
 
 function parseNumberingDirection(value: unknown, label: string): NonNullable<LayoutSettings['numberingDirection']> {
-  if (typeof value !== 'string' || !['ltr', 'rtl', 'ttb', 'btt', 'cw', 'ccw'].includes(value)) {
+  if (typeof value !== 'string' || !['ltr', 'rtl', 'ttb', 'btt', 'cw', 'ccw', 'perimeter-snake', 'snake'].includes(value)) {
     throw new Error(`${label}.numberingDirection is invalid.`)
   }
   return value as NonNullable<LayoutSettings['numberingDirection']>

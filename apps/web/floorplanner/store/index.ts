@@ -111,6 +111,7 @@ function stopInteraction(state: EditorState) {
   state.activeTool = 'select'
   state.repeatPlacement = false
   state.activeVendorId = null
+  state.placementWarning = null
   state.hoveredVendorId = null
   state.doorPlacementConfig = null
   state.selectedDoorId = null
@@ -172,6 +173,7 @@ export interface EditorState {
   setWorkspacePanel: (panel: WorkspacePanel | null) => void
   setRepeatPlacement: (repeat: boolean) => void
   finishPlacement: (ids: string[]) => void
+  placementWarning: string | null
   activeVendorId: VendorId | null   // vendor being assigned to tables
   hoveredVendorId: VendorId | null  // vendor hovered in roster for canvas emphasis
   selectedDoorId: string | null     // door selected for editing
@@ -314,6 +316,7 @@ export const useEditorStore = create<EditorState>()(
     workspaceTab: 'tables',
     workspacePanel: null,
     repeatPlacement: false,
+    placementWarning: null,
     activeVendorId: null,
     hoveredVendorId: null,
     selectedDoorId: null,
@@ -389,7 +392,8 @@ export const useEditorStore = create<EditorState>()(
 
     dispatch(command) {
       if (get().settings.numberingLocked && (command.type === 'RENUMBER' || command.type === 'RELABEL_TABLE')) return false
-      if (!approvePlacement(get(), command)) return false
+      let warning: string | null = null
+      if (!approvePlacement(get(), command, message => { warning = message })) return false
       if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined' &&
         ['APPLY_IMPORT','REMOVE_VENDORS','BATCH_ASSIGN_VENDORS','DELETE_TABLES','DELETE_ROW'].includes(command.type)
         && !(command.type === 'APPLY_IMPORT' && !command.createdVendors.length && command.changes?.length === 1 && !get().importSession)) {
@@ -398,6 +402,7 @@ export const useEditorStore = create<EditorState>()(
           .catch(()=>useEditorStore.setState({saveStatus:'error',saveError:'unknown'}))
       }
       set(state => {
+        state.placementWarning = warning
         if (command.type === 'RENUMBER' && command.startTableId !== undefined) {
           const scope = command.scope
           const scopeId = command.scopeId
@@ -473,6 +478,7 @@ export const useEditorStore = create<EditorState>()(
         if (past.length === 0) return
         const command = past[past.length - 1]
 
+        state.placementWarning = null
         reverseCommand(state, command)
         if (command.type === 'APPLY_IMPORT') {
           state.activeVendorId = null
@@ -490,8 +496,10 @@ export const useEditorStore = create<EditorState>()(
 
     redo() {
       const next = get().history.future.at(-1)
-      if (!next || !approvePlacement(get(), next)) return
+      let warning: string | null = null
+      if (!next || !approvePlacement(get(), next, message => { warning = message })) return
       set(state => {
+        state.placementWarning = warning
         const past   = state.history.past   as unknown as LayoutCommand[]
         const future = state.history.future as unknown as LayoutCommand[]
 
@@ -763,6 +771,7 @@ export const useEditorStore = create<EditorState>()(
           stopInteraction(state)
           state.workspaceTab = 'vendors'
         }
+        state.placementWarning = null
         state.activeVendorId = id
       })
     },

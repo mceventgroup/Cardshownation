@@ -207,3 +207,38 @@ test('one mismatch rejects an entire manual batch and approved redo checks again
     else Reflect.deleteProperty(globalThis,'window')
   }
 })
+
+test('manual open placements show inline warnings, keep undo, and protect occupied and held tables', () => {
+  setup(4, 2)
+  get().startImportSession('Company,Quantity,Table Number\nOriginal,1,1\nNext,1,')
+  assert.ok(get().applyImport())
+  const { vendors, tables, vendorAssignments } = get()
+  const a = Object.values(vendorAssignments)[0]
+  const vendor = Object.values(vendors).find(v => v.id !== a.vendorId)!
+  const place = (tableId: TableId) => get().dispatch({
+    type: 'BATCH_ASSIGN_VENDORS', manualPlacement: true, timestamp: 1,
+    createdAssignments: [{...a, id: createAssignmentId(), tableId, vendorId: vendor.id, vendorName: vendor.name}],
+    replacedAssignments: tableId === a.tableId ? [a] : [],
+  })
+  assert.equal(place(tables.t2.id), true)
+  assert.match(get().placementWarning!, /Premium table for standard/)
+  assert.equal(place(tables.t1.id), true)
+  assert.match(get().placementWarning!, /2 tables but requested 1/)
+  get().undo()
+  assert.equal(get().placementWarning, null)
+  assert.equal(Object.keys(get().vendorAssignments).length, 2)
+  get().redo()
+  assert.match(get().placementWarning!, /2 tables but requested 1/)
+  assert.equal(place(a.tableId), false)
+  assert.deepEqual(get().vendorAssignments[a.id], a)
+  get().dispatch({type:'SET_TABLE_HOLD', changes:[{id:tables.t3.id,before:undefined,after:'Staff'}], timestamp:2})
+  assert.equal(place(tables.t3.id), false)
+})
+
+test('inventory groups include mixed bookings and do not count non-sports cards as sports', async () => {
+  const { inventoryGroups } = await import('../lib/show-inventory')
+  assert.deepEqual(inventoryGroups('Graded Pokemon, Raw Pokémon, Sports Memorabilia'), ['pokemon', 'sports'])
+  assert.deepEqual(inventoryGroups('Raw Sports Cards, Baseball'), ['sports'])
+  assert.deepEqual(inventoryGroups('Non-Sports, Non Sport Cards, TCG'), [])
+  assert.deepEqual(inventoryGroups(''), [])
+})

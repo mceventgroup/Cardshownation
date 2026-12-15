@@ -241,6 +241,7 @@ export interface RenumberCommand extends CommandBase {
 /** Assign a vendor to a table. prevAssignment is null if the table was unassigned. */
 export interface AssignVendorCommand extends CommandBase {
   readonly type: 'ASSIGN_VENDOR'
+  readonly manualPlacement?: boolean
   readonly assignment: VendorAssignment
   readonly prevAssignment: VendorAssignment | null
 }
@@ -265,6 +266,7 @@ export interface ClearVendorAssignmentCommand extends CommandBase {
  */
 export interface BatchAssignVendorsCommand extends CommandBase {
   readonly type: 'BATCH_ASSIGN_VENDORS'
+  readonly manualPlacement?: boolean
   readonly createdAssignments: ReadonlyArray<VendorAssignment>
   readonly replacedAssignments: ReadonlyArray<VendorAssignment>
 }

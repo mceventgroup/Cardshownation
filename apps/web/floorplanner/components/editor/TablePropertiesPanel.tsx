@@ -59,7 +59,7 @@ export default function TablePropertiesPanel() {
       onAssignActiveVendor={() => {
         if (!activeVendorId || !activeVendor) return
         dispatch({
-          type: 'ASSIGN_VENDOR',
+          type: 'ASSIGN_VENDOR', manualPlacement: true,
           assignment: {
             id: createAssignmentId(),
             tableId: table.id as TableId,

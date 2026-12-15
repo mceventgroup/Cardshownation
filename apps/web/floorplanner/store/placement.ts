@@ -17,7 +17,7 @@ function isCurrent(state: EditorState, a: VendorAssignment) {
 }
 
 /** Guard all entry points, including drag/drop, multi-select, and redo. */
-export function approvePlacement(state: EditorState, command: LayoutCommand): boolean {
+export function approvePlacement(state: EditorState, command: LayoutCommand, notify?: (message: string) => void): boolean {
   const warnings: string[] = []
   if (command.type === 'SET_TABLE_HOLD') {
     const occupied = new Set(Object.values(state.vendorAssignments).map(a => a.tableId))
@@ -132,6 +132,14 @@ export function approvePlacement(state: EditorState, command: LayoutCommand): bo
     const count = counts.get(id)!
     if (command.type === 'APPLY_IMPORT' && count !== vendor.tablesNeeded) return false
     if (count > vendor.tablesNeeded) warnings.push(vendorDisplayName(vendor) + ' would have ' + count + ' tables but requested ' + vendor.tablesNeeded + '.')
+  }
+  // Manual placements on vacant tables can be undone without displacing anyone.
+  // Keep confirmation for replacements and all non-interactive callers.
+  if (warnings.length && notify && command.type !== 'APPLY_IMPORT' && command.manualPlacement
+    && !replaces.length && affected.size === 1) {
+    const details = warnings.length <= 2 ? warnings.join('. ') : warnings.length + ' booking warnings. Check the show desk.'
+    notify('Assigned. ' + details + ' Use Undo to reverse.')
+    return true
   }
   return approve(warnings)
 }

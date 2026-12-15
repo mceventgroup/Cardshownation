@@ -107,7 +107,7 @@ export interface Row {
 // Color is applied to all member tables unless overridden by a VendorAssignment.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type TableNumberingDirection = 'ltr' | 'rtl' | 'ttb' | 'btt' | 'cw' | 'ccw'
+export type TableNumberingDirection = 'ltr' | 'rtl' | 'ttb' | 'btt' | 'cw' | 'ccw' | 'perimeter-snake' | 'snake'
 
 export interface Section {
   numberingStartTableId?: TableId | null
