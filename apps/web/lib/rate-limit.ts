@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import { isFixtureMode } from "@/lib/data-mode";
 
@@ -70,35 +71,17 @@ export async function consumeRateLimit(scope: string, key: string, options: Rate
     return consumeMemoryRateLimit(scope, key, options);
   }
 
-  const now = new Date();
-
   try {
     return await db.$transaction(async (tx) => {
-      const existing = await tx.rateLimitBucket.findUnique({
-        where: {
-          scope_key: {
-            scope,
-            key,
-          },
-        },
-      });
-
-      if (!existing) {
-        await tx.rateLimitBucket.create({
-          data: {
-            scope,
-            key,
-            attemptCount: 1,
-            windowStart: now,
-            blockedUntil: null,
-          },
-        });
-
-        return {
-          allowed: true,
-          retryAfterMs: 0,
-        };
-      }
+      const createdAt = new Date();
+      // Lock the existing bucket or insert one before reading its current count.
+      await tx.$executeRaw`
+        INSERT INTO RateLimitBucket (id, scope, \`key\`, attemptCount, windowStart, createdAt, updatedAt)
+        VALUES (${randomUUID()}, ${scope}, ${key}, 0, ${createdAt}, ${createdAt}, ${createdAt})
+        ON DUPLICATE KEY UPDATE id = id
+      `;
+      const now = new Date();
+      const existing = await tx.rateLimitBucket.findUniqueOrThrow({ where: { scope_key: { scope, key } } });
 
       if (existing.blockedUntil && existing.blockedUntil > now) {
         return {
@@ -136,7 +119,6 @@ export async function consumeRateLimit(scope: string, key: string, options: Rate
   } catch (error) {
     console.error("[rate-limit] database rate limit unavailable, falling back to memory store", {
       scope,
-      key,
       error,
     });
     return consumeMemoryRateLimit(scope, key, options);

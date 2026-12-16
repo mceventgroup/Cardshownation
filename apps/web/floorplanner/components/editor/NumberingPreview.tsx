@@ -7,7 +7,22 @@ import { buildAllSectionRenumberChanges, buildSectionRenumberChanges, getNumberi
 import type { SectionId, TableId, TableNumberingDirection } from '@floorplanner/domain/types'
 
 export const NUMBERING_DIRECTION_LABELS: Record<TableNumberingDirection, string> = {
+  'perimeter-snake': 'Perimeter + snake rows', snake: 'Snake rows only',
   cw: 'Clockwise', ccw: 'Counter clockwise', ltr: 'Left to right', rtl: 'Right to left', ttb: 'Top to bottom', btt: 'Bottom to top',
+}
+
+export function numberingHint(direction: TableNumberingDirection) {
+  switch (direction) {
+    case 'perimeter-snake':
+      return 'Go clockwise around the outside once. Start at the nearest interior corner and reverse direction after each row.'
+    case 'snake':
+      return 'Start at the top left and reverse direction after each row. Use this for rows without a perimeter.'
+    case 'cw':
+    case 'ccw':
+      return 'Finish each outer ring before moving inward.'
+    default:
+      return 'Follow the same direction for each row or column.'
+  }
 }
 
 export default function NumberingPreview({ sectionId, initialDirection, onClose }: {
@@ -29,7 +44,7 @@ export default function NumberingPreview({ sectionId, initialDirection, onClose 
     closeRef.current?.focus()
     return () => previous?.focus()
   }, [])
-  const circular = direction === 'cw' || direction === 'ccw'
+  const circular = direction === 'cw' || direction === 'ccw' || direction === 'perimeter-snake'
   const candidates = useMemo(() => {
     const all = Object.values(tables)
     if (sectionId) return getNumberingStartTables(all.filter(table => table.sectionId === sectionId), room)
@@ -87,10 +102,10 @@ export default function NumberingPreview({ sectionId, initialDirection, onClose 
             {Object.entries(NUMBERING_DIRECTION_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
           <label className="text-sm">Starting table<select aria-label="Starting table" disabled={!circular} value={effectiveStart ?? ''} onChange={event => setStartId(event.target.value as TableId || null)} className="ml-2 max-w-64 rounded border bg-white p-2 disabled:opacity-50">
-            <option value="">Automatic (top of outer ring)</option>
+            <option value="">{circular ? 'Automatic (top of outer ring)' : 'Automatic'}</option>
             {candidates.map(table => <option key={table.id} value={table.id}>{table.displayId} — {table.sectionId ? sections[table.sectionId]?.name ?? 'Unassigned' : 'Unassigned'}</option>)}
           </select></label>
-          <p className="w-full text-xs text-slate-600">{circular ? 'Choose an outer table near the entrance. Each section starts at 01; outer rings finish before inner rings.' : 'Straight numbering follows the selected direction.'}</p>
+          <p className="w-full text-xs text-slate-600">{circular && 'Choose an outer table near the entrance. '}{numberingHint(direction)} Each section starts at 01.</p>
         </div>
         <div className="grid min-h-0 flex-1 overflow-auto md:grid-cols-[1fr_220px]">
           <svg role="img" aria-label="Proposed table numbering path" viewBox={`${minX} ${minY} ${width} ${height}`} className="min-h-72 w-full bg-slate-50 md:h-[52vh]">

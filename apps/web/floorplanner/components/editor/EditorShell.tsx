@@ -1,26 +1,22 @@
 'use client'
 
-// ─────────────────────────────────────────────────────────────────────────────
-// EDITOR SHELL
-//
-// Three-column layout: LeftSidebar | Canvas | RightSidebar
-// ─────────────────────────────────────────────────────────────────────────────
-
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useCloudAutosave } from '@floorplanner/hooks/useCloudAutosave'
 import { useKeyboardShortcuts } from '@floorplanner/hooks/useKeyboardShortcuts'
-import { useEditorStore, selectShowCaseHighlights, selectShowInventoryKey, selectShowMode, selectShowSectionColors } from '@floorplanner/store/index'
+import { prepareDraftScope, useEditorStore, selectShowCaseHighlights, selectShowInventoryKey, selectShowMode, selectShowSectionColors } from '@floorplanner/store/index'
 import { exportFloorplanImage, exportVendorAssignmentsCsv, exportVendorListImage, printShowModeSheet, printVendorManifest, printVendorTableAssignments } from '@floorplanner/lib/export'
+import WorkspacePrivacy from './WorkspacePrivacy'
 import { hasPendingEditorChanges } from '@floorplanner/lib/editor-save-state'
-import { loadFromLocalStorage, type DocumentSlice } from '@floorplanner/lib/persistence'
+import { loadFromLocalStorage } from '@floorplanner/lib/persistence'
 import { configureFloorplannerRuntime } from '@floorplanner/lib/runtime'
 import { buildShowInventoryOptions } from '@floorplanner/lib/show-inventory'
-import { vendorDisplayName } from '@floorplanner/lib/vendor-resolution'
-import type { VendorId } from '@floorplanner/domain/types'
+import { CATEGORY_MAP_KEY, CATEGORY_STYLES, isCategoryView, selectedCategory, vendorCategories } from '@floorplanner/lib/inventory-categories'
+import CategoryMapControls from '../CategoryMapControls'
+import type { FloorplanEditorPageProps } from '@/app/floorplanner/editor-page'
 import Toolbar from './Toolbar'
-import StatusBar from './StatusBar'
-import LeftSidebar, { type FloorplannerSidebarTab } from './LeftSidebar'
+import { WorkspaceInspector } from './WorkspaceTools'
+import ShowDesk from './ShowDesk'
 import ShowModeSidebar from './ShowModeSidebar'
 import ShowModeVendorList from './ShowModeVendorList'
 import HelpCheatSheetModal from './HelpCheatSheetModal'
@@ -76,24 +72,13 @@ function writeEditorThemePreference(theme: EditorTheme): void {
   }
 }
 
-type EditorShellProps = {
-  cloudBasePath: string
-  initialCloudLayout?: {
-    id: string
-    name: string
-    revision: number
-    data: DocumentSlice
-  } | null
-  showLabel: string
-  storageNamespace: string
-}
-
 export default function EditorShell({
   cloudBasePath,
   initialCloudLayout,
   showLabel,
   storageNamespace,
-}: EditorShellProps) {
+  navigation,
+}: FloorplanEditorPageProps) {
   useKeyboardShortcuts()
   useCloudAutosave()
   const hydrateFromStorage = useEditorStore(s => s.hydrateFromStorage)
@@ -116,8 +101,6 @@ export default function EditorShell({
   const tables = useEditorStore(s => s.tables)
   const sections = useEditorStore(s => s.sections)
   const vendors = useEditorStore(s => s.vendors)
-  const activeVendorId = useEditorStore(s => s.activeVendorId)
-  const setActiveVendor = useEditorStore(s => s.setActiveVendor)
   const assignments = useEditorStore(s => s.vendorAssignments)
   const room = useEditorStore(s => s.room)
   const doors = useEditorStore(s => s.doors)
@@ -128,20 +111,49 @@ export default function EditorShell({
     () => inventoryOptions.find(option => option.key === showInventoryKey) ?? null,
     [inventoryOptions, showInventoryKey],
   )
+  const categoryMapTables = useMemo(() => {
+    const byTable = new Map(Object.values(assignments).map(a => [a.tableId, a.vendorId]))
+    return Object.values(tables).map(t => ({ assigned: byTable.has(t.id), held: !!t.hold, categories: vendorCategories(vendors[byTable.get(t.id) ?? '']) }))
+  }, [tables, assignments, vendors])
+  const activeCategory = selectedCategory(showInventoryKey)
+  const categoryLabel = showInventoryKey === CATEGORY_MAP_KEY ? 'Category map' : activeCategory ? CATEGORY_STYLES[activeCategory].label : null
+  const [presentationPanel, setPresentationPanel] = useState<'display' | 'vendors' | null>(null)
+  const [checkIn,setCheckIn]=useState(false)
   const [showHelp, setShowHelp] = useState(false)
   const [showFirstRun, setShowFirstRun] = useState(false)
-  const [activeTab, setActiveTab] = useState<FloorplannerSidebarTab>('tables')
-  const [theme, setTheme] = useState<EditorTheme>('light')
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
-  const [mapFocused, setMapFocused] = useState(false)
 
-  useEffect(() => {
+  const [ready, setReady] = useState(false)
+  const [theme, setTheme] = useState<EditorTheme>('light')
+  const workspace = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const area = workspace.current
+    const editor = area?.parentElement
+    if (!area || !editor) return
+
+    // Leave room for the pinned tools as the footer moves into view.
+    const fitWorkspace = () => {
+      const offset = Math.max(0, -editor.getBoundingClientRect().top)
+      area.style.marginTop = `${offset}px`
+    }
+    fitWorkspace()
+    window.addEventListener('scroll', fitWorkspace, { passive: true })
+    window.addEventListener('resize', fitWorkspace)
+    return () => {
+      window.removeEventListener('scroll', fitWorkspace)
+      window.removeEventListener('resize', fitWorkspace)
+    }
+  }, [ready])
+
+  useLayoutEffect(() => {
+    prepareDraftScope(storageNamespace)
     configureFloorplannerRuntime({
       cloudBasePath,
       showLabel,
       storageNamespace,
     })
     hydrateFromStorage()
+    setReady(true)
     if (!loadFromLocalStorage() && initialCloudLayout) {
       loadDocumentSlice(initialCloudLayout.data, {
         source: 'cloud',
@@ -228,10 +240,6 @@ export default function EditorShell({
     setShowHelp(true)
   }, [persistBypass])
 
-  const handleTabChange = useCallback((nextTab: FloorplannerSidebarTab) => {
-    setActiveTab(nextTab)
-  }, [])
-
   const handleToggleTheme = useCallback(() => {
     setTheme(currentTheme => {
       const nextTheme: EditorTheme = currentTheme === 'dark' ? 'light' : 'dark'
@@ -240,21 +248,34 @@ export default function EditorShell({
     })
   }, [])
 
+  if (!ready) return null
   return (
     <div className={`fp-theme-root fp-theme-${theme} flex h-full w-full flex-col ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-950'}`}>
-      {!showMode && (
+      {showMode ? (
+        <div className="sticky top-0 z-30 flex shrink-0 flex-wrap items-center gap-2 bg-slate-950 p-2 text-xs font-semibold text-white">
+          <button onClick={() => { setPresentationPanel(null); setShowMode(false) }} className="rounded-lg border border-slate-600 px-3 py-2 hover:bg-slate-800">Back to editor</button>
+          <span className="hidden min-w-0 flex-1 truncate px-2 text-sm sm:block">{settings.eventName}</span>
+          <button className="rounded-lg border border-slate-600 px-3 py-2 hover:bg-slate-800" onClick={()=>setCheckIn(true)}>Check-in</button>
+          {checkIn && <ShowDesk day close={()=>setCheckIn(false)}/>}
+          <button aria-pressed={isCategoryView(showInventoryKey)} onClick={() => {
+            setShowInventoryKey(isCategoryView(showInventoryKey) ? null : CATEGORY_MAP_KEY)
+            setPresentationPanel(null)
+          }} className="rounded-lg px-3 py-2 hover:bg-slate-800 aria-pressed:bg-blue-600">Category map</button>
+          <button aria-pressed={presentationPanel === 'display'} onClick={() => setPresentationPanel(presentationPanel === 'display' ? null : 'display')} className="rounded-lg px-3 py-2 hover:bg-slate-800 aria-pressed:bg-blue-600">Show tools</button>
+          <button aria-pressed={presentationPanel === 'vendors'} onClick={() => setPresentationPanel(presentationPanel === 'vendors' ? null : 'vendors')} className="rounded-lg px-3 py-2 hover:bg-slate-800 aria-pressed:bg-blue-600">Vendors</button>
+        </div>
+      ) : (
         <Toolbar
           theme={theme}
           onToggleTheme={handleToggleTheme}
-          onToggleSidebar={() => setMobileSidebarOpen(open => !open)}
-          sidebarOpen={mobileSidebarOpen}
-          mapFocused={mapFocused}
-          onToggleFocus={() => setMapFocused(focused => !focused)}
+          navigation={navigation}
         />
       )}
-      <div className="flex-1 overflow-hidden">
+      {showMode && showInventoryKey && isCategoryView(showInventoryKey) &&
+        <CategoryMapControls tables={categoryMapTables} value={showInventoryKey} onChange={setShowInventoryKey}/>}
+      <div ref={workspace} className="min-h-0 flex-1 overflow-hidden [overflow-anchor:none]">
         <div className="relative flex h-full flex-row overflow-hidden">
-          {showMode ? (
+          {showMode && presentationPanel === 'display' && (
             <ShowModeSidebar
               onPrintShowSheet={() => printShowModeSheet(
                 tables,
@@ -300,50 +321,20 @@ export default function EditorShell({
               onToggleSectionColors={setShowSectionColors}
               inventoryOptions={inventoryOptions}
               selectedInventoryKey={showInventoryKey}
-              selectedInventoryLabel={selectedInventoryOption?.label ?? null}
+              selectedInventoryLabel={categoryLabel ?? selectedInventoryOption?.label ?? null}
               onSelectInventoryKey={setShowInventoryKey}
-              onExitShowMode={() => setShowMode(false)}
+              onClose={() => setPresentationPanel(null)}
             />
-          ) : (
-            <>
-              {mobileSidebarOpen && (
-                <button
-                  aria-label="Close editor tools"
-                  onClick={() => setMobileSidebarOpen(false)}
-                  className="fixed inset-0 z-50 bg-slate-950/35 md:hidden"
-                />
-              )}
-              <div className={`fixed inset-y-0 left-0 z-[60] md:static md:z-auto ${mapFocused ? 'md:hidden' : 'md:block'} ${mobileSidebarOpen ? 'block' : 'hidden'}`}>
-                <LeftSidebar
-                  activeTab={activeTab}
-                  onTabChange={handleTabChange}
-                  onRequestClose={() => setMobileSidebarOpen(false)}
-                />
-              </div>
-            </>
           )}
-          <div className="min-h-0 flex flex-1 flex-col overflow-hidden">
-            <div className="relative min-h-0 flex-1 overflow-hidden">
-              <KonvaCanvas />
-            </div>
-            {!showMode && mapFocused && activeTab === 'vendors' && (
-              <div className="hidden shrink-0 items-center gap-3 border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-700 md:flex">
-                <label className="flex min-w-0 items-center gap-2">Assigning
-                  <select aria-label="Vendor to assign" value={activeVendorId ?? ''} onChange={e => setActiveVendor((e.target.value || null) as VendorId | null)} className="min-w-0 max-w-64 rounded-lg border border-slate-300 bg-white px-2 py-1.5">
-                    <option value="">Choose a vendor</option>
-                    {Object.values(vendors).sort((a, b) => vendorDisplayName(a).localeCompare(vendorDisplayName(b))).map(vendor => <option key={vendor.id} value={vendor.id}>{vendorDisplayName(vendor)}</option>)}
-                  </select>
-                </label>
-                <span>Click open tables on the map.</span>
-                <button onClick={() => setMapFocused(false)} className="ml-auto rounded-lg border border-slate-300 px-2 py-1.5">Show vendor filters</button>
-              </div>
-            )}
+          {showMode && presentationPanel === 'vendors' && <ShowModeVendorList />}
+          {!showMode && <WorkspaceInspector />}
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            <KonvaCanvas />
           </div>
-          {showMode && <ShowModeVendorList />}
         </div>
       </div>
-      {!showMode && <StatusBar />}
-      {showHelp && <HelpCheatSheetModal onClose={() => setShowHelp(false)} />}
+      {storageNamespace !== 'e2e-floorplanner' && <WorkspacePrivacy />}
+      {showHelp && <HelpCheatSheetModal startOnGuide onClose={() => setShowHelp(false)} />}
       {showFirstRun && !showMode && (
         <FirstRunModal
           onStart={handleStart}

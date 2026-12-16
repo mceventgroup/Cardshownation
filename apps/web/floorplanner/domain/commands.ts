@@ -42,7 +42,6 @@ import type {
   Point,
   VendorAssignment,
   Vendor,
-  VendorId,
   LayoutSettings,
 } from './types'
 
@@ -242,6 +241,7 @@ export interface RenumberCommand extends CommandBase {
 /** Assign a vendor to a table. prevAssignment is null if the table was unassigned. */
 export interface AssignVendorCommand extends CommandBase {
   readonly type: 'ASSIGN_VENDOR'
+  readonly manualPlacement?: boolean
   readonly assignment: VendorAssignment
   readonly prevAssignment: VendorAssignment | null
 }
@@ -260,32 +260,33 @@ export interface ClearVendorAssignmentCommand extends CommandBase {
   readonly assignment: VendorAssignment
 }
 
+/** Clear only selected vendor-to-table assignments, as one undoable operation. */
+export interface ClearVendorAssignmentsCommand extends CommandBase {
+  readonly type: 'CLEAR_VENDOR_ASSIGNMENTS'
+  readonly assignments: ReadonlyArray<VendorAssignment>
+}
+
 /**
  * Batch-assign multiple vendors to tables. One undo step for the entire batch.
  * Used by bulk paste in the Vendor Roster panel.
  */
 export interface BatchAssignVendorsCommand extends CommandBase {
   readonly type: 'BATCH_ASSIGN_VENDORS'
+  readonly manualPlacement?: boolean
   readonly createdAssignments: ReadonlyArray<VendorAssignment>
   readonly replacedAssignments: ReadonlyArray<VendorAssignment>
 }
 
 /**
  * Apply an import session. One undo step for the entire batch.
- * replacedAssignments: assignments that existed before and were overwritten.
- * createdAssignments: new assignments created by this import.
- * Undo removes createdAssignments and restores replacedAssignments.
+ * Imports are additive only. Existing bookings are never changed on apply or undo.
  */
 export interface ApplyImportCommand extends CommandBase {
   readonly type: 'APPLY_IMPORT'
   readonly importSessionId: ImportSessionId
+  readonly changes?: ReadonlyArray<import('./operations').BookingChange>
   readonly createdVendors: ReadonlyArray<Vendor>
-  readonly replacedAssignments: ReadonlyArray<VendorAssignment>
   readonly createdAssignments: ReadonlyArray<VendorAssignment>
-  readonly vendorTableCountDeltas: ReadonlyArray<{
-    vendorId: VendorId
-    delta: number
-  }>
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -375,7 +376,20 @@ export interface UpdateMeasurementsCommand extends CommandBase {
   readonly next: Record<string, Measurement>
 }
 
+export interface RemoveVendorsCommand extends CommandBase {
+  readonly type: 'REMOVE_VENDORS'
+  readonly vendors: readonly Vendor[]
+  readonly assignments: readonly VendorAssignment[]
+}
+
+export interface TableHoldCommand extends CommandBase {
+  readonly type: 'SET_TABLE_HOLD'
+  readonly changes: ReadonlyArray<{ id: TableId; before?: TableObject['hold']; after?: TableObject['hold'] }>
+}
+
 export type LayoutCommand =
+  | TableHoldCommand
+  | RemoveVendorsCommand
   | UpdateMeasurementsCommand
   | PlaceTableCommand
   | PlaceTablesCommand
@@ -396,6 +410,7 @@ export type LayoutCommand =
   | AssignVendorCommand
   | UpdateVendorAssignmentCommand
   | ClearVendorAssignmentCommand
+  | ClearVendorAssignmentsCommand
   | BatchAssignVendorsCommand
   | ApplyImportCommand
   | SetRoomCommand

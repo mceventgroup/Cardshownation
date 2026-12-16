@@ -1,0 +1,31 @@
+name: Daily dependency audit
+
+on:
+  schedule:
+    - cron: '23 11 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/dependency-audit.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check production dependencies
+        run: npm audit --package-lock-only --ignore-scripts --omit=dev --audit-level=low
+      - name: Check all dependencies including development tools
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: npm audit --package-lock-only --ignore-scripts --include=dev --audit-level=low

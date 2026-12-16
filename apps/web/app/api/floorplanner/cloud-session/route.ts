@@ -1,3 +1,4 @@
+import { matchesWorkspace } from "@floorplanner/lib/runtime";
 import { NextRequest, NextResponse } from "next/server";
 import {
   authorizeCloudRequest,
@@ -14,7 +15,7 @@ function getAvailability() {
 
 export async function GET(request: NextRequest) {
   const session = await getFloorplannerWorkspaceSession();
-  if (!session) {
+  if (!session || !matchesWorkspace(request.headers, session.user.id, session.role.toLowerCase())) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const session = await getFloorplannerWorkspaceSession();
-  if (!session) {
+  if (!session || !matchesWorkspace(request.headers, session.user.id, session.role.toLowerCase())) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 
@@ -50,9 +51,9 @@ export async function POST(request: NextRequest) {
   return response;
 }
 
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
   const session = await getFloorplannerWorkspaceSession();
-  if (!session) {
+  if (!session || !matchesWorkspace(request.headers, session.user.id, session.role.toLowerCase())) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 

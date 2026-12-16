@@ -206,13 +206,14 @@ function Format-Finding {
 }
 
 function Get-SearchableFiles {
-  Get-ChildItem -Path . -Recurse -File -Force | Where-Object {
-    $relativePath = Resolve-Path -LiteralPath $_.FullName -Relative
-    if ($relativePath.StartsWith('.\')) {
-      $relativePath = $relativePath.Substring(2)
+  # Match the source scope of ripgrep on Windows, including untracked source
+  # while avoiding ignored build caches and installed dependencies.
+  $paths = git -c core.quotePath=false ls-files --cached --others --exclude-standard
+  if ($LASTEXITCODE -ne 0) { throw 'Could not list repository files for secret scanning.' }
+  foreach ($path in $paths) {
+    if ((-not (Test-IsExcludedPath -RelativePath $path)) -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+      Get-Item -LiteralPath $path -Force
     }
-
-    -not (Test-IsExcludedPath -RelativePath $relativePath)
   }
 }
 
@@ -258,7 +259,7 @@ function Invoke-SourceScan {
       $relativePath = $relativePath.Substring(2)
     }
 
-    $matches = Select-String -Path $file.FullName -Pattern $Regex -AllMatches -Encoding utf8 -ErrorAction SilentlyContinue
+    $matches = Select-String -LiteralPath $file.FullName -Pattern $Regex -AllMatches -Encoding utf8 -ErrorAction SilentlyContinue
     foreach ($match in $matches) {
       $results.Add(('{0}:{1}:{2}' -f $relativePath.Replace('\', '/'), $match.LineNumber, $match.Line.Trim()))
     }

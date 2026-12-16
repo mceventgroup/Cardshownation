@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { bookingKey } from '@floorplanner/domain/booking-identity'
 import type { Vendor } from '@floorplanner/domain/types'
 import { createVendorId } from '@floorplanner/lib/id'
 import { vendorDisplayName } from '@floorplanner/lib/vendor-resolution'
@@ -20,30 +21,35 @@ export default function VendorQuickAdd() {
 
   function handleSubmit() {
     const trimmedName = name.trim()
-    const parsedCount = Number.parseInt(tablesNeeded, 10)
-    const parsedCases = Number.parseInt(cases, 10)
+    const parsedCount = Number(tablesNeeded)
+    const parsedCases = Number(cases)
     if (!trimmedName) {
       setError('Enter a vendor name.')
       return
     }
-    if (!Number.isFinite(parsedCount) || parsedCount < 1) {
+    if (!Number.isSafeInteger(parsedCount) || parsedCount < 1) {
       setError('Count must be 1 or more.')
       return
     }
-    if (!Number.isFinite(parsedCases) || parsedCases < 0) {
+    if (!Number.isSafeInteger(parsedCases) || parsedCases < 0) {
       setError('Cases must be 0 or more.')
       return
     }
 
-    const normalizedName = trimmedName.toLowerCase()
+    const normalizedName = bookingKey(trimmedName)
     const existing = Object.values(vendors).find(v => (
-      (v.companyName?.trim() || vendorDisplayName(v)).toLowerCase() === normalizedName
+      bookingKey(vendorDisplayName(v)) === normalizedName
     ))
 
     if (existing) {
+      if (existing.locked || existing.premiumTables) return setError('Use Show desk to review this locked or mixed booking.')
+      if (existing.premium !== premium) {
+        setError('This vendor has a different tier. Check the existing booking before adding tables.')
+        return
+      }
+      if (!window.confirm(`${trimmedName} already has ${existing.tablesNeeded} requested. Add ${parsedCount} more for a total of ${existing.tablesNeeded + parsedCount}?`)) return
       updateVendor(existing.id, {
         tablesNeeded: existing.tablesNeeded + parsedCount,
-        premium: existing.premium || premium,
         cases: existing.cases + parsedCases,
       })
     } else {

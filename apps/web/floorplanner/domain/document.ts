@@ -201,6 +201,7 @@ export type ImportRowStatus =
 
 export interface ImportRow {
   rowIndex: number                   // 0-based position in original CSV
+  targetIds?: TableId[]            // exact tables reviewed, in label order
   rawData: Record<string, string>    // original CSV values, keyed by column name
   mapped: MappedImportRow            // values after field mapping
   status: ImportRowStatus
@@ -208,6 +209,10 @@ export interface ImportRow {
 }
 
 export interface MappedImportRow {
+  premiumTables?: number
+  registeredAt?: number
+  orderFingerprint?: string
+  additionalOrderFingerprints?: string[]
   tableNumber: string
   vendorName: string
   firstName: string
@@ -229,13 +234,16 @@ export interface MappedImportRow {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type ImportConflictType =
+  | 'duplicate-vendor'
+  | 'tier-mismatch'
+  | 'ambiguous-label'
+  | 'quantity-mismatch'
   | 'table-not-found'      // no table with this label exists in the layout
   | 'already-assigned'     // table already has a VendorAssignment
   | 'duplicate-in-import'  // same table number appears more than once in this CSV
   | 'invalid-field'        // unparseable value (bad color, bad payment status, etc.)
 
 export type ConflictResolution =
-  | 'overwrite'         // replace the existing assignment
   | 'skip'              // keep existing assignment, do not apply this row
   | 'create-unplaced'   // record the vendor in the session but do not link to a table
 

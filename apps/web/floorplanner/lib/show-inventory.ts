@@ -1,4 +1,23 @@
 import type { Vendor } from '@floorplanner/domain/types'
+import { isCategoryView, matchesCategory, vendorCategories } from './inventory-categories'
+
+export type InventoryFilter = 'pokemon' | 'sports'
+
+/** Group detailed booking descriptions without changing the imported inventory. */
+export function inventoryGroups(value: string): InventoryFilter[] {
+  const text = value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const groups: InventoryFilter[] = []
+  if (/\bpokemon\b/.test(text)) groups.push('pokemon')
+  const sports = text.replace(/\bnon[\s-]*sports?\b/g, '')
+  if (/\b(sports?|baseball|basketball|football|hockey|soccer|racing|golf|ufc|wrestling)\b/.test(sports)) groups.push('sports')
+  return groups
+}
+
+export function rosterInventory(vendor?: Vendor | null) {
+  const inventory = vendor?.inventory?.trim()
+  const category = vendor?.category?.trim()
+  return inventory || (category && inventoryGroups(category).length ? category : '')
+}
 
 export type ShowInventoryOption = {
   key: string
@@ -68,6 +87,7 @@ export function buildShowInventoryOptions(vendors: Record<string, Vendor>): Show
 }
 
 export function vendorHasInventory(vendor: Vendor | null | undefined, inventoryKey: string | null): boolean {
+  if (isCategoryView(inventoryKey)) return matchesCategory(vendorCategories(vendor), inventoryKey)
   if (!vendor || !inventoryKey) return false
   return parseInventoryTags(vendor.inventory).some(label => label.toLowerCase() === inventoryKey)
 }

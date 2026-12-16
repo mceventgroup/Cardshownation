@@ -61,3 +61,4 @@ Thumbs.db
 *.swo
 .env*
 .local-import/
+__pycache__/

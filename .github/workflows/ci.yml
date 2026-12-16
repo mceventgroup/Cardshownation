@@ -7,13 +7,27 @@ on:
       - main
       - master
 
+permissions:
+  contents: read
+
 jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Audit locked packages including build tools
+        run: npm audit --package-lock-only
+
   validate:
     runs-on: ubuntu-latest
     env:
       CSN_DATA_MODE: fixture
-      DATABASE_URL: postgresql://user@localhost:5432/csn?schema=public
-      DIRECT_URL: postgresql://user@localhost:5432/csn?schema=public
+      DATABASE_URL: mysql://user@localhost:3306/csn_rehearsal
+      DIRECT_URL: mysql://user@localhost:3306/csn_rehearsal
       NEXT_PUBLIC_APP_URL: https://cardshownation.com
       ADMIN_PASSWORD: ci-password
 
@@ -22,7 +36,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Install dependencies
@@ -44,8 +58,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CSN_DATA_MODE: fixture
-      DATABASE_URL: postgresql://user@localhost:5432/csn?schema=public
-      DIRECT_URL: postgresql://user@localhost:5432/csn?schema=public
+      DATABASE_URL: mysql://user@localhost:3306/csn_rehearsal
+      DIRECT_URL: mysql://user@localhost:3306/csn_rehearsal
       NEXT_PUBLIC_APP_URL: http://127.0.0.1:3100
       ADMIN_PASSWORD: ci-password
       USER_SESSION_SECRET: ci-session-key-placeholder-000001
@@ -56,7 +70,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Install dependencies

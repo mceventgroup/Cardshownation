@@ -52,7 +52,11 @@ export type BackgroundImageId = string & { readonly __brand: 'BackgroundImageId'
 
 export type TableShape = 'rectangle' | 'round'
 
+export const holdReasons = ['Sponsor', 'Staff', 'Internal', 'Guest'] as const
+export type TableHold = typeof holdReasons[number]
+
 export interface TableObject {
+  hold?: TableHold
   id: TableId
   roomId: string
   tableNumber: number
@@ -103,7 +107,7 @@ export interface Row {
 // Color is applied to all member tables unless overridden by a VendorAssignment.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type TableNumberingDirection = 'ltr' | 'rtl' | 'ttb' | 'btt' | 'cw' | 'ccw'
+export type TableNumberingDirection = 'ltr' | 'rtl' | 'ttb' | 'btt' | 'cw' | 'ccw' | 'perimeter-snake' | 'snake'
 
 export interface Section {
   numberingStartTableId?: TableId | null
@@ -145,6 +149,20 @@ export interface VendorAssignment {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface Vendor {
+  registeredAt?: number
+  /** Present only when a single booking spans both tiers. */
+  premiumTables?: number
+  locked?: boolean
+  attendance?: 'waiting' | 'arrived' | 'no-show'
+  checkedInAt?: number
+  totalCents?: number
+  depositCents?: number
+  cashCents?: number
+  casesOut?: number
+  casesReturned?: number
+  /** Opaque duplicate check for a store booking. No raw order IDs. */
+  orderFingerprint?: string
+  additionalOrderFingerprints?: string[]
   id: VendorId
   name: string
   firstName?: string | null

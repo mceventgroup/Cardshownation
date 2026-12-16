@@ -20,7 +20,7 @@ interface ShowModeSidebarProps {
   selectedInventoryKey: string | null
   selectedInventoryLabel: string | null
   onSelectInventoryKey: (key: string | null) => void
-  onExitShowMode: () => void
+  onClose: () => void
 }
 
 function ActionCard({
@@ -100,7 +100,7 @@ export default function ShowModeSidebar({
   selectedInventoryKey,
   selectedInventoryLabel,
   onSelectInventoryKey,
-  onExitShowMode,
+  onClose,
 }: ShowModeSidebarProps) {
   const [showExports, setShowExports] = useState(false)
   const actionRows = [
@@ -142,7 +142,7 @@ export default function ShowModeSidebar({
   ]
 
   return (
-    <aside className="flex h-full w-[340px] shrink-0 flex-col border-r border-slate-200 bg-[linear-gradient(180deg,#f8fafc_0%,#eef2ff_100%)]">
+    <aside className="absolute inset-y-0 left-0 z-20 flex h-full w-[min(340px,100%)] shrink-0 flex-col md:static border-r border-slate-200 bg-[linear-gradient(180deg,#f8fafc_0%,#eef2ff_100%)]">
       <div className="border-b border-slate-200 bg-white/80 px-4 py-4">
         <SectionHeader title="Show day" description="Display controls and classic print layouts." />
         <button onClick={() => setShowExports(true)} className="mt-3 w-full rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white">Print &amp; share</button>
@@ -153,7 +153,7 @@ export default function ShowModeSidebar({
             <div>
               <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-300">Current View</div>
               <div className="mt-2 text-sm font-semibold">
-                {selectedInventoryLabel ? `${selectedInventoryLabel} inventory` : showSectionColors ? 'Section colors' : 'Vendor colors'}
+                {selectedInventoryLabel ? selectedInventoryLabel : showSectionColors ? 'Section colors' : 'Vendor colors'}
               </div>
               <div className="mt-1 text-xs text-slate-300">
                 {selectedInventoryLabel
@@ -164,10 +164,10 @@ export default function ShowModeSidebar({
               </div>
             </div>
             <button
-              onClick={onExitShowMode}
+              onClick={onClose}
               className="shrink-0 rounded-full border border-white/20 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/10"
             >
-              Back
+              Close
             </button>
           </div>
         </div>

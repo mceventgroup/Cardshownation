@@ -1,16 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-async function openEditor(page: import("@playwright/test").Page) {
-  await page.goto("/floorplanner/test-workspace");
+async function openEditor(page: import("@playwright/test").Page, url = "/floorplanner/test-workspace") {
   const essentialCookies = page.getByRole("button", { name: "Essential only" });
+  // The cookie dialog may hydrate after the editor, including during the first click.
+  await page.addLocatorHandler(essentialCookies, () => essentialCookies.click(), { times: 1 });
+  await page.goto(url);
   const startButton = page.getByRole("button", { name: "Start Editing" });
   const projectButton = page.getByRole("button", { name: "Project" });
-  await expect.poll(async () => (
-    await essentialCookies.isVisible() || await startButton.isVisible() || await projectButton.isVisible()
-  ), {
-    timeout: 15_000,
-  }).toBe(true);
-  if (await essentialCookies.isVisible()) await essentialCookies.click();
   await expect.poll(async () => await startButton.isVisible() || await projectButton.isVisible(), {
     timeout: 15_000,
   }).toBe(true);
@@ -18,13 +14,243 @@ async function openEditor(page: import("@playwright/test").Page) {
   await expect(projectButton).toBeVisible();
 }
 
-test('section numbering follows inward rings and keeps the chosen direction after reassignment and reload', async ({ page }) => {
+test('two tiers on one order import as one booking and a restored venue has no vendors',async({page})=>{
+  await openEditor(page)
+  const btn=(name:string)=>page.getByRole('button',{name,exact:true})
+  await btn('Vendors').click()
+  const dialog=page.getByRole('dialog',{name:'Import vendors'})
+  await btn('Import vendors').click()
+  await dialog.locator('textarea').fill('Order Number,Billing Company,Billing Email,Item Quantity,Table Type\n21,River,river@example.org,1,Premium\n21,River,river@example.org,2,Standard')
+  await btn('Match columns').click()
+  await btn('Review vendors').click()
+  await btn('Split booking from rows 1 and 2').click()
+  await expect(dialog.getByLabel('Quantity row 1')).toHaveValue('3')
+  await expect(dialog).toContainText('2 standard')
+  await dialog.getByRole('checkbox',{name:/I checked/}).check()
+  await btn('Apply import').click()
+  await expect(dialog).toContainText('1 vendors added')
+  await btn('View roster').click()
+  await btn('Show desk').click()
+  const desk=page.getByRole('dialog',{name:'Show desk'})
+  await expect(desk).toContainText('0/1 premium')
+  await expect(desk).toContainText('0/2 standard')
+  await btn('Files & offline').click()
+  await desk.getByPlaceholder('Venue or version name').fill('Empty venue')
+  await btn('Save venue template').click()
+  page.once('dialog',d=>d.accept())
+  await btn('Use template').click()
+  await expect(desk).toBeHidden()
+  await btn('Vendors').click()
+  await btn('Show desk').click()
+  await expect(desk).not.toContainText('River')
+  await btn('Files & offline').click()
+  await expect(desk).toContainText('before restore')
+})
+
+test('owner previews a filtered public map, downloads a QR and revokes links and staff',async({page})=>{
+  const {DEFAULT_SETTINGS}=await import('../apps/web/floorplanner/lib/defaults')
+  const {publicMap}=await import('../apps/web/floorplanner/domain/public-map')
+  const button=(name:string)=>page.getByRole('button',{name,exact:true})
+  const desk=page.getByRole('dialog',{name:'Show desk'})
+  const actions:string[]=[]
+  const key='abc123'
+  let live=false,staff=false
+  let map:ReturnType<typeof publicMap>|undefined
+  await page.addInitScript(settings=>{
+    const t={id:'t1',roomId:'R1',tableNumber:1,displayId:'1',label:'1',labelOverridden:false,x:80,y:80,width:96,height:30,
+      rotation:0,shape:'rectangle',rowId:null,sectionId:null,order:1,premium:false}
+    localStorage.setItem('floorplanner:e2e-floorplanner:layout',JSON.stringify({version:1,savedAt:new Date().toISOString(),data:{
+      tables:{t1:t},rows:{},sections:{},vendors:{},vendorAssignments:{},doors:{},backgroundImages:{},settings,room:null,
+    }}))
+  },DEFAULT_SETTINGS)
+  await page.route('**/api/floorplanner/cloud-session',r=>r.fulfill({json:{available:true,authenticated:true}}))
+  await page.route('**/api/floorplanner/cloud-layouts',r=>{
+    if(r.request().method()==='GET')return r.fulfill({json:{layouts:[]}})
+    const body=r.request().postDataJSON()
+    map=publicMap(body.data)
+    return r.fulfill({json:{layout:{id:'demo',name:body.name,savedAt:new Date().toISOString(),revision:1,tableCount:1,vendorCount:1}}})
+  })
+  await page.route('**/api/floorplanner/manage',r=>{
+    expect(r.request().headers()['x-floorplanner-workspace']).toBe('e2e-floorplanner')
+    const {action}=r.request().postDataJSON()
+    actions.push(action)
+    if(action==='publish')live=true
+    if(action==='unpublish')live=false
+    if(action==='grant')staff=true
+    if(action==='revoke')staff=false
+    return r.fulfill({json:{revision:1,key:live?key:null,map:live?map:null,published:live?1:null,
+      staff:staff?[{id:'colleague',email:'staff@example.org'}]:[]}})
+  })
+  await openEditor(page)
+  await button('Vendors').click()
+  await button('Import vendors').click()
+  const modal=page.getByRole('dialog',{name:'Import vendors'})
+  await modal.locator('textarea').fill('Company,Email,Table Number,Quantity,Notes\nRiver Cards,secret@example.org,1,1,CONFIDENTIAL')
+  await button('Match columns').click()
+  await button('Review vendors').click()
+  await modal.getByRole('checkbox',{name:/I checked/}).check()
+  await button('Apply import').click()
+  await button('View roster').click()
+  await button('Project').click()
+  await page.getByRole('menuitem',{name:/Open saved show/}).click()
+  await button('Copy current show to account').click()
+  await expect(page.getByRole('dialog',{name:'Open shows'}).getByRole('status')).toContainText('Saved to your account')
+  await button('Close saved shows').click()
+  await button('Show desk').click()
+  await button('Share & team').click()
+  await expect(desk).toContainText('Map is private')
+  await expect(desk).toContainText('River Cards')
+  await expect(desk).not.toContainText('CONFIDENTIAL')
+  await expect(desk).not.toContainText('secret@example.org')
+  expect(actions).toEqual(['status'])
+  await desk.getByLabel('Find vendor or table').fill('different')
+  await expect(desk).toContainText('0 vendors')
+  await button('Reset').click()
+  page.on('dialog',d=>d.accept())
+  await desk.getByPlaceholder('Staff account email').fill('staff@example.org')
+  await button('Grant access').click()
+  await expect(desk).toContainText('staff@example.org')
+  await button('Revoke').click()
+  await expect(desk).not.toContainText('staff@example.org')
+  await button('Publish vendor map').click()
+  await expect(desk.getByLabel('Public map QR code').locator('path')).toHaveAttribute('d',/^M/)
+  const download=page.waitForEvent('download')
+  await desk.getByText('Download QR code').click()
+  expect((await download).suggestedFilename()).toBe('vendor-map.svg')
+  await desk.getByText('Published directory & assignment links').click()
+  await expect(desk.getByRole('link',{name:'Assignment link'})).toHaveAttribute('href',/\/floor-map\/abc123\?vendor=1$/)
+  await button('Take down map').click()
+  await expect(desk).toContainText('Map is private')
+  expect(actions).toEqual(['status','grant','revoke','publish','unpublish'])
+})
+
+test('unconfigured public map and unauthenticated management and store requests fail closed',async({request})=>{
+  const data={action:'publish',id:'demo',products:'123',revision:1}
+  for(const endpoint of ['manage','registrations']){
+    const response=await request.post('/api/floorplanner/'+endpoint,{data})
+    expect([401,403]).toContain(response.status())
+  }
+  const missing=await request.get('/floor-map/19ad8ed2-bc30-4897-bde0-42373c242846')
+  expect(missing.status()).toBe(404)
+})
+
+test('show desk reviews purchases, locks mixed bookings and imports an encrypted offline shift once',async ({page},testInfo)=>{
+  const {pathToFileURL}=await import('node:url')
+  const {readFile}=await import('node:fs/promises')
+  await openEditor(page)
+  const btn=(name:string)=>page.getByRole('button',{name,exact:true})
+  const dialog=page.getByRole('dialog',{name:'Import vendors'})
+  const desk=page.getByRole('dialog',{name:'Show desk'})
+  await btn('Vendors').click()
+  async function preview(order:string) {
+    await btn('Import vendors').click()
+    await dialog.locator('textarea').fill('Order Number,Billing Company,Billing Email,Item Quantity,Table Type,Payment Status,Order Date\n'+order)
+    await btn('Match columns').click()
+    await btn('Review vendors').click()
+  }
+  async function apply() {
+    await dialog.getByRole('checkbox',{name:/I checked/}).check()
+    await btn('Apply import').click()
+    await btn('View roster').click()
+  }
+  const first='841,Sunflower Cards,vendor@example.org,1,Standard,partial,2026-07-01'
+  const extra='842,Sunflower Cards,vendor@example.org,1,Premium,partial,2026-07-02'
+  await preview(first)
+  await apply()
+  await preview(extra)
+  await dialog.getByLabel('Update Sunflower Cards').check()
+  await apply()
+  await preview(first+'\n'+extra)
+  await expect(dialog.getByText('Duplicate skipped')).toHaveCount(2)
+  await expect(btn('Apply import')).toBeDisabled()
+  await btn('Close import').click()
+  await btn('Show desk').click()
+  await expect(desk).toContainText('0/1 standard')
+  await expect(desk).toContainText('0/1 premium')
+  await btn('Lock assignments').click()
+  await btn('Edit booking').click()
+  await expect(desk.locator('input[name=standard]')).toHaveAttribute('readonly','')
+  for(const [field,value] of [['total','200'],['deposit','80'],['cases','2']])await desk.locator('input[name='+field+']').fill(value)
+  await btn('Save booking').click()
+  await expect(desk).toContainText('$120.00 due')
+  await btn('Files & offline').click()
+  await desk.getByPlaceholder('Venue or version name').fill('Ballroom')
+  await btn('Save venue template').click()
+  await expect(desk.getByText('Ballroom',{exact:true})).toBeVisible()
+  const pass='test-fixture-only'
+  await desk.getByLabel('Kit passphrase').fill(pass)
+  const ready=page.waitForEvent('download')
+  await btn('Download offline kit').click()
+  const file=testInfo.outputPath('shift.html')
+  await (await ready).saveAs(file)
+  const html=await readFile(file,'utf8')
+  expect(html).not.toContain('Sunflower Cards')
+  expect(html).not.toContain(pass)
+  const offline=await page.context().newPage()
+  await offline.goto(pathToFileURL(file).href)
+  await offline.locator('#pass').fill(pass)
+  await offline.locator('#unlock').click()
+  await expect(offline.locator('main')).toContainText('Sunflower Cards')
+  await offline.locator('select').selectOption('arrived')
+  await offline.getByLabel('Total cash').fill('120')
+  await offline.getByLabel('Picked up').fill('2')
+  await offline.getByLabel('Returned').fill('1')
+  const received=offline.waitForEvent('download')
+  await offline.locator('#save').click()
+  const log=testInfo.outputPath('shift.json')
+  await (await received).saveAs(log)
+  expect(await readFile(log,'utf8')).not.toContain('Sunflower Cards')
+  await offline.close()
+  page.once('dialog',dialog=>dialog.accept())
+  for(const expected of ['Log applied','already imported']){
+    await desk.getByLabel('Kit passphrase').fill(pass)
+    await desk.locator('input[type=file]').setInputFiles(log)
+    await expect(desk.getByRole('status')).toContainText(expected)
+  }
+  await btn('Check-in').click()
+  await expect(desk.getByLabel('Attendance for Sunflower Cards')).toHaveValue('arrived')
+  await expect(desk).toContainText('$0.00 due')
+  await expect(desk).toContainText('2 picked up')
+  await expect(desk).toContainText('1 back')
+})
+
+test('temporary workspace discards device drafts and versions on reload',async({page})=>{
+  const url='/floorplanner/test-workspace?shared=1'
+  await openEditor(page,url)
+  const button=(name:string)=>page.getByRole('button',{name,exact:true})
+  const desk=page.getByRole('dialog',{name:'Show desk'})
+  await button('Vendors').click()
+  await button('Import vendors').click()
+  const modal=page.getByRole('dialog',{name:'Import vendors'})
+  await modal.locator('textarea').fill('Company,Email,Quantity\nTemporaryCo,t@example.org,1')
+  await button('Match columns').click()
+  await button('Review vendors').click()
+  await modal.getByRole('checkbox',{name:/I checked/}).check()
+  await button('Apply import').click()
+  await button('View roster').click()
+  await button('Show desk').click()
+  await expect(desk).toContainText('TemporaryCo')
+  await button('Files & offline').click()
+  await desk.getByPlaceholder('Venue or version name').fill('Private test')
+  await button('Save recovery point').click()
+  await expect(desk).toContainText('Private test')
+  await button('Back to map').click()
+  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain('TemporaryCo')
+  await openEditor(page,url)
+  await button('Vendors').click()
+  await button('Show desk').click()
+  await expect(desk).not.toContainText('TemporaryCo')
+  await button('Files & offline').click()
+  await expect(desk).not.toContainText('Private test')
+})
+
+async function seedNumberingGrid(page: import("@playwright/test").Page, size: number) {
   const { DEFAULT_SETTINGS } = await import('../apps/web/floorplanner/lib/defaults');
-  await page.addInitScript(settings => {
+  await page.addInitScript(({ settings, size }) => {
     const key = 'floorplanner:e2e-floorplanner:layout';
     if (localStorage.getItem(key)) return;
-    const tables = Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`t${index}`, {
-      id: `t${index}`, x: 50 + index % 3 * 100, y: 50 + Math.floor(index / 3) * 100,
+    const tables = Object.fromEntries(Array.from({ length: size * size }, (_, index) => [`t${index}`, {
+      id: `t${index}`, x: 50 + index % size * 100, y: 50 + Math.floor(index / size) * 100,
       width: 20, height: 20, rotation: 0, shape: 'rectangle', roomId: 'R1', tableNumber: index + 1,
       displayId: String(index + 1), label: String(index + 1), labelOverridden: false, rowId: null,
       sectionId: 'a', order: index, premium: false,
@@ -33,13 +259,43 @@ test('section numbering follows inward rings and keeps the chosen direction afte
       tables, rows: {}, sections: { a: { id: 'a', name: 'Section A', color: '#22c55e', order: 0 } },
       vendors: {}, vendorAssignments: {}, doors: {}, backgroundImages: {}, settings, room: null,
     } }));
-  }, DEFAULT_SETTINGS);
+  }, { settings: DEFAULT_SETTINGS, size });
+}
+
+test('perimeter and snake routes preview separately and persist after applying', async ({ page }) => {
+  await seedNumberingGrid(page, 5);
+  const openZones = async () => {
+    await openEditor(page);
+    await page.getByRole('button', { name: 'Venue', exact: true }).click();
+    await page.getByRole('button', { name: 'Zones', exact: true }).click();
+  };
+  await openZones();
+  const direction = page.getByRole('combobox', { name: 'Numbering Direction' });
+  await direction.selectOption('perimeter-snake');
+  await page.getByRole('button', { name: 'Preview All Sections' }).click();
+  const labels = page.getByRole('img', { name: 'Proposed table numbering path' }).locator('text');
+  await expect(labels.nth(6)).toHaveText('A17');
+  await expect(labels.nth(13)).toHaveText('A20');
+  await expect(labels.nth(11)).toHaveText('A22');
+  await page.getByLabel('Preview direction').selectOption('snake');
+  await expect(page.getByLabel('Starting table')).toBeDisabled();
+  await expect(labels.nth(6)).toHaveText('A09');
+  await page.getByLabel('Preview direction').selectOption('perimeter-snake');
+  await page.getByRole('button', { name: 'Apply numbering' }).click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('floorplanner:e2e-floorplanner:layout')!).data.tables.t13.displayId)).toBe('A20');
+  await openZones();
+  await expect(direction).toHaveValue('perimeter-snake');
+  await expect(page.getByLabel('Saved numbering for Section A')).toContainText('Perimeter + snake rows');
+});
+
+test('section numbering follows inward rings and keeps the chosen direction after reassignment and reload', async ({ page }) => {
+  await seedNumberingGrid(page, 3);
   const savedLabels = () => page.evaluate(() => {
     const data = JSON.parse(localStorage.getItem('floorplanner:e2e-floorplanner:layout')!).data;
     return Array.from({ length: 9 }, (_, index) => data.tables[`t${index}`].displayId);
   });
   await openEditor(page);
-  await page.getByRole('button', { name: 'Space', exact: true }).click();
+  await page.getByRole('button', { name: 'Venue', exact: true }).click();
   await page.getByRole('button', { name: 'Zones', exact: true }).click();
   await page.getByRole('button', { name: 'Preview All Sections', exact: true }).click();
   await expect(page.getByRole('img', { name: 'Proposed table numbering path' })).toBeVisible();
@@ -67,7 +323,7 @@ test('section numbering follows inward rings and keeps the chosen direction afte
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect.poll(savedLabels).toEqual(ccw);
   await openEditor(page);
-  await page.getByRole('button', { name: 'Space', exact: true }).click();
+  await page.getByRole('button', { name: 'Venue', exact: true }).click();
   await page.getByRole('button', { name: 'Zones', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Numbering Direction' })).toHaveValue('ccw');
   await expect.poll(savedLabels).toEqual(ccw);
@@ -81,7 +337,7 @@ test('section numbering follows inward rings and keeps the chosen direction afte
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('floorplanner:e2e-floorplanner:layout')!).data.settings.numberingLocked)).toBe(true);
   await openEditor(page);
-  await page.getByRole('button', { name: 'Space', exact: true }).click();
+  await page.getByRole('button', { name: 'Venue', exact: true }).click();
   await page.getByRole('button', { name: 'Zones', exact: true }).click();
   await expect(page.getByRole('checkbox', { name: /Lock table numbers/ })).toBeChecked();
   await expect.poll(savedLabels).toEqual(ccw);
@@ -91,15 +347,16 @@ test("floor planner project and vendor workflows stay understandable", async ({ 
   await openEditor(page);
 
   await expect(page.getByText("Saved on this device", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Open shows", exact: true }).click();
+  await page.getByRole("button", { name: "Project", exact: true }).click();
+  await page.getByRole("menuitem", { name: /Open saved show/ }).click();
 
   const projects = page.getByRole("dialog", { name: "Open shows" });
   await expect(projects.getByRole("textbox", { name: "Search saved shows" })).toBeVisible();
-  await expect(projects.getByText("Device copies stay in this browser. Cloud autosave keeps account shows available on your other devices.")).toBeVisible();
+  await expect(projects.getByText(/Device copies stay in this browser for your signed-in workspace\. On shared computers/)).toBeVisible();
   await projects.getByRole("button", { name: "Close saved shows" }).click();
 
   await page.getByRole("button", { name: "Vendors", exact: true }).click();
-  await page.getByText('Add or import vendors', { exact: true }).click();
+  await page.getByText('Add vendor', { exact: true }).click();
   await page.getByRole("textbox", { name: "Vendor name" }).fill("River City Cards");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByText("River City Cards", { exact: true }).click();
@@ -107,6 +364,116 @@ test("floor planner project and vendor workflows stay understandable", async ({ 
   await expect(page.getByText("Assigning: River City Cards")).toBeVisible();
   await expect(page.getByRole("button", { name: "Assign selection (0)" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Auto-assign open booths" })).toBeVisible();
+  await page.getByRole("button", { name: "Tables", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Select", exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole("button", { name: "Vendors", exact: true }).click();
+  await expect(page.getByText("Assigning: River City Cards")).toBeHidden();
+});
+
+test('inventory filters combine with premium and a vacant table accepts a tier mismatch without a prompt', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const { DEFAULT_SETTINGS } = await import('../apps/web/floorplanner/lib/defaults');
+  await page.addInitScript(settings => {
+    const vendors = Object.fromEntries([
+      ['alpha', 'Raw Pokemon, Graded Pokémon'], ['beta', 'Graded Sports Cards'], ['mixed', 'Pokémon, Sports Memorabilia'],
+    ].map(([id, inventory]) => [id, { id, name: id, inventory, tablesNeeded: 1, premium: id !== 'alpha',
+      category: null, paymentStatus: 'unknown', notes: null, cases: 0 }]));
+    const t = { id:'t', roomId:'R1', tableNumber:1, displayId:'1', label:'1', labelOverridden:false,
+      x:80, y:80, width:96, height:30, rotation:0, shape:'rectangle', rowId:null, sectionId:null, order:1, premium:false };
+    localStorage.setItem('floorplanner:e2e-floorplanner:layout', JSON.stringify({version:1, savedAt:new Date().toISOString(),
+      data:{tables:{t}, rows:{}, sections:{}, vendors, vendorAssignments:{}, doors:{}, backgroundImages:{}, settings, room:null}}));
+  }, DEFAULT_SETTINGS);
+  await openEditor(page);
+  await page.getByRole('button', {name:'Vendors', exact:true}).click();
+  const panel = page.getByLabel('Vendor assignment panel', {exact:true});
+  const results = panel.getByLabel('Vendor results').getByRole('button');
+  await panel.getByRole('checkbox', {name:'Pokémon'}).check();
+  await expect(results).toHaveCount(2);
+  await panel.getByRole('checkbox', {name:'Premium only'}).check();
+  await expect(results).toHaveCount(1);
+  await expect(results).toContainText('Pokémon, Sports Memorabilia');
+  await panel.getByRole('checkbox', {name:'Sports'}).check();
+  await expect(results).toHaveCount(2);
+  await panel.getByRole('checkbox', {name:'Pokémon'}).uncheck();
+  await panel.getByRole('button', {name:'Full roster'}).click();
+  const dialog = page.getByRole('dialog', {name:'Full vendor roster'});
+  await expect(dialog.getByRole('checkbox', {name:'Sports', exact:true})).toBeChecked();
+  await dialog.getByRole('button', {name:'Back to map'}).click();
+  await results.filter({hasText:'Graded Sports Cards'}).click();
+  const prompts: string[] = [];
+  page.on('dialog', async d => { prompts.push(d.message()); await d.dismiss(); });
+  await page.keyboard.press('0');
+  const canvas = page.locator('.konvajs-content');
+  await canvas.click();
+  await expect(page.getByText(/Assigned.*Standard table for premium/)).toBeVisible();
+  await expect(results.filter({hasText:'Graded Sports Cards'})).toContainText('1/1 assigned');
+  await expect(page.getByText('Graded Sports Cards', {exact:true}).last()).toBeVisible();
+  await page.getByRole('button', {name:'Undo', exact:true}).click();
+  await expect(results.filter({hasText:'Graded Sports Cards'})).toContainText('0/1 assigned');
+  expect(prompts).toEqual([]);
+});
+
+test('reviewing an assigned vendor highlights separated tables without changing bookings', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 920 });
+  const { DEFAULT_SETTINGS } = await import('../apps/web/floorplanner/lib/defaults');
+  await page.addInitScript(settings => {
+    const vendors = Object.fromEntries(['River', 'Hill'].map((name, i) => [name, {
+      id: name, name, tablesNeeded: i ? 1 : 2, premium: false, category: null, paymentStatus: 'unknown', notes: null, cases: 0,
+    }]));
+    const tables = Object.fromEntries(Array.from({ length: 5 }, (_, i) => ['t' + i, {
+      id:'t' + i, roomId:'R1', tableNumber:i+1, displayId:String(i+1), label:String(i+1), labelOverridden:false,
+      x:80+i*120, y:80, width:96, height:30, rotation:0, shape:'rectangle', rowId:null, sectionId:null, order:i, premium:false,
+    }]));
+    const vendorAssignments = Object.fromEntries(['River','Hill','River'].map((name,i) => ['a'+i,{
+      id:'a'+i, tableId:'t'+i, layoutId:'draft', vendorId:name, vendorName:name, vendorCategory:null,
+      colorOverride:null, notes:null, paymentStatus:'unknown', importSessionId:null,
+    }]));
+    localStorage.setItem('floorplanner:e2e-floorplanner:layout', JSON.stringify({version:1, savedAt:new Date().toISOString(),
+      data:{tables, rows:{}, sections:{}, vendors, vendorAssignments, doors:{}, backgroundImages:{}, settings, room:null}}));
+  }, DEFAULT_SETTINGS);
+  await openEditor(page);
+  const button = (name: string) => page.getByRole('button', {name, exact:true});
+  await button('Vendors').click();
+  const vendors = page.getByLabel('Vendor results');
+  const river = vendors.getByRole('button', {name:/River/});
+  const dialogs: string[] = [];
+  page.on('dialog', async d => { dialogs.push(d.message()); await d.dismiss(); });
+  await river.click();
+  const highlighted = page.getByText(/River.*2 highlighted.*1, 3/);
+  await expect(highlighted).toBeVisible();
+  await expect(button('Edit assignments')).toBeVisible();
+  const canvas = page.locator('.konvajs-content');
+  // Count yellow table interiors along a horizontal line through this fixture.
+  const highlightedRuns = () => canvas.locator('canvas').evaluateAll(nodes => nodes.reduce((total, node) => {
+    const el = node as HTMLCanvasElement;
+    const context = el.getContext('2d')!;
+    const line = context.getImageData(0, Math.floor(el.height/2), el.width, 1).data;
+    let count = 0, last = -100;
+    for (let i = 0; i < line.length; i += 4) {
+      if (line[i] === 253 && line[i+1] === 224 && line[i+2] === 71) {
+        if (i / 4 - last > 32) count++;
+        last = i / 4;
+      }
+    }
+    return total + count;
+  }, 0));
+  await expect.poll(highlightedRuns).toBe(2);
+  await canvas.click();
+  await expect(river).toContainText('2/2 assigned');
+  expect(dialogs).toEqual([]);
+  await vendors.getByRole('button', {name:/Hill/}).click();
+  await expect.poll(highlightedRuns).toBe(1);
+  await button('Done').click();
+  await expect.poll(highlightedRuns).toBe(0);
+  await button('Full roster').click();
+  await button('Show tables for River').click();
+  await expect(highlighted).toBeVisible();
+  await button('Edit assignments').click();
+  await expect(highlighted).toBeHidden();
+  await expect(button('Show tables')).toBeVisible();
+  await button('Show tables').click();
+  await page.keyboard.press('Escape');
+  await expect.poll(highlightedRuns).toBe(0);
 });
 
 test('vendor sidebar preserves filters and sorting while the map stays full height', async ({ page }) => {
@@ -120,10 +487,10 @@ test('vendor sidebar preserves filters and sorting while the map stays full heig
     const tables = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`t${i}`, {
       id: `t${i}`, x: 100 + i % 4 * 100, y: 100 + Math.floor(i / 4) * 100, width: 72, height: 30,
       rotation: 0, shape: 'rectangle', roomId: 'R1', tableNumber: i + 1, displayId: `B${i + 1}`, label: `B${i + 1}`,
-      labelOverridden: false, rowId: null, sectionId: null, order: i, premium: false,
+      labelOverridden: false, rowId: null, sectionId: null, order: i, premium: i < 3 || i === 6,
     }]));
     const vendorAssignments = Object.fromEntries(['beta', 'gamma', 'echo', 'echo'].map((id, i) => [`a${i}`, {
-      id: `a${i}`, tableId: `t${i}`, layoutId: 'draft', vendorId: id, vendorName: vendors[id].name,
+      id: `a${i}`, tableId: `t${[0, 3, 7, 8][i]}`, layoutId: 'draft', vendorId: id, vendorName: vendors[id].name,
       vendorCategory: null, colorOverride: null, notes: null, paymentStatus: 'unknown', importSessionId: null,
     }]));
     localStorage.setItem('floorplanner:e2e-floorplanner:layout', JSON.stringify({ version: 1, savedAt: new Date().toISOString(), data: {
@@ -181,22 +548,156 @@ test('vendor sidebar preserves filters and sorting while the map stays full heig
   await page.screenshot({ path: 'test-results/vendor-sidebar.png' });
 });
 
-test("floor planner tools become a dismissible drawer on narrow screens", async ({ page }) => {
-  await page.setViewportSize({ width: 700, height: 800 });
+test('shortcuts open beside Review and keep the current tool and room lock intact', async ({ page }) => {
   await openEditor(page);
-
-  const toolsButton = page.getByRole("button", { name: "Open floor planner tools" });
-  await expect(toolsButton).toBeVisible();
-  await expect(page.getByRole("complementary")).toBeHidden();
-
-  await toolsButton.click();
-  await expect(page.getByRole("complementary")).toBeVisible();
-  await expect(page.getByText("Editor tools")).toBeVisible();
-
-  await page.getByRole("button", { name: "Close editor tools" }).last().click();
-  await expect(page.getByRole("complementary")).toBeHidden();
+  const tasks = page.getByRole('navigation', { name: 'Floor planner tasks' });
+  const shortcuts = tasks.getByRole('button', { name: 'Keyboard shortcuts' });
+  const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  const lock = page.getByRole('button', { name: 'Lock room' });
+  await page.getByRole('button', { name: 'Add table', exact: true }).click();
+  for (const width of [1440, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const review = (await tasks.getByRole('button', { name: 'Review' }).boundingBox())!;
+    const button = (await shortcuts.boundingBox())!;
+    expect(button.x).toBeCloseTo(review.x + review.width);
+    expect(button.y).toBe(review.y);
+    expect(button.x + button.width).toBeLessThanOrEqual(width);
+    await shortcuts.click();
+    await expect(dialog.getByText('Lock or unlock room dragging')).toBeVisible();
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.keyboard.press('l');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(shortcuts).toBeFocused();
+    await expect(lock).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('button', { name: 'Add table', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  }
+  await page.keyboard.press('?');
+  await dialog.getByRole('button', { name: 'Planner guide' }).click();
+  await page.getByRole('dialog', { name: 'Planner guide' }).getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('textbox', { name: 'Floor plan title' }).fill('Hall');
+  await page.keyboard.press('l');
+  await expect(lock).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('room lock follows left-hand panels, undo, redo and reload', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openEditor(page);
+  const lock = page.getByRole('button', { name: 'Lock room' });
+  const checkbox = page.getByRole('checkbox', { name: 'Lock room' });
+  const panel = page.getByRole('complementary');
+  const canvas = page.locator('.konvajs-content');
+  await lock.click();
+  await expect(lock).toHaveText('Room locked');
+  for (const name of ['Vendors', 'Review', 'Venue']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(panel).toBeVisible();
+    expect((await panel.boundingBox())!.x).toBe(0);
+    await expect.poll(async () => (await canvas.boundingBox())?.x).toBe((await panel.boundingBox())!.width);
+    await expect(lock).toHaveAttribute('aria-pressed', 'true');
+  }
+  await expect(checkbox).toBeChecked();
+  await checkbox.uncheck();
+  await expect(lock).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Control+z');
+  await expect(checkbox).toBeChecked();
+  await page.keyboard.press('Control+Shift+Z');
+  await expect(checkbox).not.toBeChecked();
+  await page.keyboard.press('l');
+  await expect(checkbox).toBeChecked();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved on this device', { exact: true }).first()).toBeVisible();
+  await openEditor(page);
+  await expect(lock).toHaveAttribute('aria-pressed', 'true');
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.getByRole('button', { name: 'Vendors', exact: true }).click();
+  await expect(panel).toBeVisible();
+  expect((await panel.boundingBox())!.x).toBe(0);
+  await page.getByRole('button', { name: 'Close panel' }).click();
+  await expect(panel).toBeHidden();
+});
+
+test('task tabs and canvas tools stay pinned while scrolling to the footer', async ({ page }) => {
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Venue', exact: true }).click();
+  const tasks = page.getByRole('navigation', { name: 'Floor planner tasks' });
+  const tools = page.getByRole('toolbar', { name: 'Canvas navigation' });
+  const project = page.getByRole('button', { name: 'Project', exact: true });
+  for (const width of [1916, 390]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    const controls = [project, tasks, tools];
+    const positions = await Promise.all(controls.map(control => control.boundingBox()));
+    await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }));
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await expect(page.getByRole('navigation', { name: 'Legal and support links' })).toBeInViewport();
+    for (const [index, control] of controls.entries()) {
+      expect((await control.boundingBox())!.y).toBe(positions[index]!.y);
+    }
+    await project.click();
+    await expect(page.getByRole('menuitem', { name: /Open saved show/ })).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await tools.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByRole('complementary', { name: 'Settings' })).toBeVisible();
+    const closePanel = page.getByRole('button', { name: 'Close panel' });
+    const toolRow = (await tools.boundingBox())!;
+    await expect.poll(async () => (await closePanel.boundingBox())!.y).toBeGreaterThanOrEqual(toolRow.y + toolRow.height);
+    await closePanel.click();
+    await tools.getByRole('button', { name: 'Room', exact: true }).click();
+  }
+});
+
+test("phone keeps tabs and placement tools visible with a dismissible inspector", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openEditor(page);
+  const canvas = page.locator('.konvajs-content');
+  await expect(page.getByRole("button", { name: "Add row", exact: true })).toBeVisible();
+  await expect(page.getByRole("complementary")).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await page.getByRole("button", { name: "Venue", exact: true }).click();
+  await expect(page.getByRole("complementary", { name: "Room" })).toBeVisible();
+  await page.getByRole("button", { name: "Close panel" }).click();
+  await expect(page.getByRole("complementary")).toBeHidden();
+  await expect.poll(async () => (await canvas.boundingBox())?.width).toBe(390);
+  await page.getByRole('button', { name: 'More floor planner options' }).click();
+  await page.getByRole('menuitem', { name: 'Presentation view' }).click();
+  await page.getByRole('button', { name: 'Show tools', exact: true }).click();
+  await expect.poll(async () => (await canvas.boundingBox())?.width).toBe(390);
+  await page.getByRole('button', { name: 'Back to editor' }).click();
+  await expect(page.getByRole('button', { name: 'Tables', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test('placement is single-use unless repeated and a task switch cancels it', async ({ page }) => {
+  await openEditor(page);
+  const canvas = page.locator('.konvajs-content');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await expect.poll(async () => (await canvas.boundingBox())?.width).toBe(page.viewportSize()!.width);
+  await button('Add table').click();
+  await canvas.click({ position: { x: 200, y: 180 } });
+  await expect(button('Select')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button('Edit table')).toBeVisible();
+  await canvas.click({ position: { x: 370, y: 180 } });
+  await expect(page.getByText('1 total', { exact: true })).toBeVisible();
+  await button('Add row').click();
+  await page.getByRole('spinbutton', { name: 'Tables', exact: true }).fill('3');
+  await page.getByRole('checkbox', { name: 'Repeat' }).check();
+  await canvas.click({ position: { x: 200, y: 260 } });
+  await canvas.click({ position: { x: 200, y: 340 } });
+  await expect(page.getByText('7 total', { exact: true })).toBeVisible();
+  await expect(button('Add row')).toHaveAttribute('aria-pressed', 'true');
+  await button('Vendors').click();
+  await expect(button('Select')).toHaveAttribute('aria-pressed', 'true');
+  await canvas.click({ position: { x: 200, y: 440 } });
+  await expect(page.getByText('7 total', { exact: true })).toBeVisible();
+  await page.keyboard.press('r');
+  await expect(button('Tables')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('checkbox', { name: 'Repeat' })).not.toBeChecked();
+  await button('Add row').click();
+  await expect(button('Select')).toHaveAttribute('aria-pressed', 'true');
+  await button('Undo').click();
+  await expect(page.getByText('4 total', { exact: true })).toBeVisible();
+});
 
 test("navigation switches cleanly between moving the view and placing tables", async ({ page }) => {
   await openEditor(page);
@@ -206,13 +707,13 @@ test("navigation switches cleanly between moving the view and placing tables", a
   await expect(navigation.getByRole("button", { name: "Hand", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: /^Add table/ }).click();
   await expect(navigation.getByRole("button", { name: "Hand", exact: true })).toHaveAttribute("aria-pressed", "false");
-  await expect(page.getByText("Click the floor to add a table. Esc when finished.")).toBeVisible();
+  await expect(page.getByText("Click the floor to add a table. Esc to cancel.")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(navigation.getByRole("button", { name: "Select", exact: true })).toHaveAttribute("aria-pressed", "true");
   const initialZoom = await page.getByTestId("canvas-zoom").textContent();
-  await navigation.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
   await expect(page.getByTestId("canvas-zoom")).not.toHaveText(initialZoom!);
-  await navigation.getByRole("button", { name: "Fit room", exact: true }).click();
+  await page.getByRole("button", { name: "Fit room", exact: true }).click();
   await page.keyboard.press("h");
   await expect(navigation.getByRole("button", { name: "Hand", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
@@ -248,7 +749,10 @@ test("vertical rows place the requested count and measurements survive reload", 
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
   await expect(page.getByText('Mark 1: 20′', { exact: true })).toBeVisible();
   // Wait for the debounced local save before navigating.
-  await expect(page.getByText('Saving...', { exact: true })).toBeHidden();
+  await expect.poll(() => page.evaluate(() => {
+    const layout = JSON.parse(localStorage.getItem('floorplanner:e2e-floorplanner:layout') ?? '{}');
+    return Object.keys(layout.data?.measurements ?? {}).length;
+  })).toBe(1);
   await page.reload();
   const start = page.getByRole('button', { name: 'Start Editing' });
   await start.click();
@@ -265,6 +769,50 @@ test("vertical rows place the requested count and measurements survive reload", 
   await expect(page.getByText('Mark 1: 20′', { exact: true })).toBeHidden();
 });
 
+
+test('large shows refit when panels change and keep manual zoom', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const { DEFAULT_SETTINGS } = await import('../apps/web/floorplanner/lib/defaults');
+  await page.addInitScript((settings) => {
+    const tables = Object.fromEntries(Array.from({ length: 150 }, (_, i) => ['t'+i, {
+      id: 't'+i, roomId: 'R1', x: 96 + (i % 18) * 108, y: 96 + Math.floor(i / 18) * 120,
+      width: 96, height: 30, rotation: 0, shape: 'rectangle', tableNumber: i+1, displayId: String(i+1),
+      label: String(i+1), labelOverridden: false, rowId: null, sectionId: null, order: i, premium: false,
+    }]));
+    localStorage.setItem('floorplanner:e2e-floorplanner:layout', JSON.stringify({ version: 1, savedAt: new Date().toISOString(), data: {
+      tables, rows: {}, sections: {}, vendors: {}, vendorAssignments: {}, doors: {}, backgroundImages: {},
+      settings, room: { segments: [{ id: 'hall', x: 0, y: 0, width: 2160, height: 1224 }], circles: [], freehandVertices: null },
+    } }));
+  }, DEFAULT_SETTINGS);
+  await openEditor(page);
+  const canvas = page.locator('.konvajs-content');
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  const zoom = async () => parseInt((await page.getByTestId('canvas-zoom').innerText()), 10);
+  await expect(page.getByText('150 total', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await canvas.boundingBox())?.width).toBe(1366);
+  await expect.poll(async () => (await canvas.boundingBox())?.height).toBeGreaterThan(600);
+  await click('Fit room');
+  const fitted = await zoom();
+  expect(fitted).toBeGreaterThan(42);
+  await click('Vendors');
+  await expect.poll(zoom).toBeLessThan(fitted);
+  await click('Focus map');
+  await expect.poll(zoom).toBe(fitted);
+  await click('Zoom in');
+  const manual = await zoom();
+  await click('Venue');
+  await expect(page.getByRole('complementary', { name: 'Room' })).toBeVisible();
+  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeLessThan(1366);
+  expect(await zoom()).toBe(manual);
+  await click('Tables');
+  await click('Add row');
+  await page.getByRole('spinbutton', { name: 'Tables', exact: true }).fill('80');
+  await canvas.click({ position: { x: 500, y: 500 } });
+  await expect(page.getByText(/This full row will not fit/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add row', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await click('Cancel');
+  await expect(page.getByText('150 total', { exact: true })).toBeVisible();
+});
 
 test('a vertical row near the bottom wall shifts to fit without losing tables', async ({ page }) => {
   const { DEFAULT_SETTINGS } = await import('../apps/web/floorplanner/lib/defaults');
@@ -296,7 +844,8 @@ test('Save updates one show and New show preserves the previous plan', async ({ 
   await page.getByRole('textbox', { name: 'Floor plan title' }).fill('Saturday Show');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await page.getByRole('button', { name: 'Open shows', exact: true }).click();
+  await page.getByRole('button', { name: 'Project', exact: true }).click();
+  await page.getByRole('menuitem', { name: /Open saved show/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Open shows' });
   await expect(dialog.getByText('Saturday Show', { exact: true })).toHaveCount(1);
   await dialog.getByRole('button', { name: 'Close saved shows' }).click();
@@ -307,12 +856,14 @@ test('Save updates one show and New show preserves the previous plan', async ({ 
   await expect(page.getByRole('textbox', { name: 'Floor plan title' })).toHaveValue('Untitled show');
   await page.getByRole('textbox', { name: 'Floor plan title' }).fill('Sunday Show');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await page.getByRole('button', { name: 'Open shows', exact: true }).click();
+  await page.getByRole('button', { name: 'Project', exact: true }).click();
+  await page.getByRole('menuitem', { name: /Open saved show/ }).click();
   await dialog.getByRole('textbox', { name: 'Search saved shows' }).fill('Saturday');
   await expect(dialog.getByText(/1 table/)).toBeVisible();
   await dialog.getByRole('button', { name: 'Open Saturday Show from device' }).click();
   await expect(page.getByRole('textbox', { name: 'Floor plan title' })).toHaveValue('Saturday Show');
-  await page.getByRole('button', { name: 'Open shows', exact: true }).click();
+  await page.getByRole('button', { name: 'Project', exact: true }).click();
+  await page.getByRole('menuitem', { name: /Open saved show/ }).click();
   await expect(dialog.getByText('Sunday Show', { exact: true })).toBeVisible();
   await page.screenshot({ path: 'test-results/saved-shows.png' });
 });
@@ -332,7 +883,8 @@ test('account saves keep their destination after reload and repeated Save update
   });
   await openEditor(page);
   await page.getByRole('textbox', { name: 'Floor plan title' }).fill('Account Show');
-  await page.getByRole('button', { name: 'Open shows', exact: true }).click();
+  await page.getByRole('button', { name: 'Project', exact: true }).click();
+  await page.getByRole('menuitem', { name: /Open saved show/ }).click();
   await page.getByRole('button', { name: 'Copy current show to account' }).click();
   await expect(page.getByRole('dialog', { name: 'Open shows' }).getByRole('status')).toContainText('Saved to your account');
   await page.getByRole('button', { name: 'Close saved shows' }).click();
@@ -423,7 +975,7 @@ test('vendor sharing downloads real PDFs and images and prints one page per vend
   await page.locator('.konvajs-content').click({ position: { x: 400, y: 250 } });
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Vendors', exact: true }).click();
-  await page.getByText('Add or import vendors', { exact: true }).click();
+  await page.getByText('Add vendor', { exact: true }).click();
   for (const name of ['Alpha Cards', 'Beta Collectibles']) {
     await page.getByRole('textbox', { name: 'Vendor name' }).fill(name);
     await page.getByRole('button', { name: 'Add', exact: true }).click();
@@ -466,6 +1018,15 @@ test('vendor sharing downloads real PDFs and images and prints one page per vend
   await dialog.getByRole('button', { name: 'Download PDF', exact: true }).click();
   const batch = await batchDownload;
   expect((await readFile((await batch.path())!)).toString('latin1').match(/\/Type \/Page\b/g)).toHaveLength(2);
+  // Observe the native print request without racing Chrome's own PDF renderer.
+  await page.evaluate(() => {
+    const open = window.open.bind(window);
+    window.open = (...args) => {
+      const popup = open(...args);
+      if (popup) popup.print = () => { popup.document.documentElement.dataset.printRequested = 'true' };
+      return popup;
+    };
+  });
   const popupPromise = page.waitForEvent('popup');
   await dialog.getByRole('button', { name: 'Print', exact: true }).click();
   const popup = await popupPromise;
@@ -473,6 +1034,7 @@ test('vendor sharing downloads real PDFs and images and prints one page per vend
   await expect(popup.locator('section').first()).toContainText('Alpha Cards');
   await expect(popup.locator('section').first()).not.toContainText('Beta Collectibles');
   await expect(popup.locator('section').last()).toContainText('Beta Collectibles');
+  await expect(popup.locator('html')).toHaveAttribute('data-print-requested', 'true');
   const printed = await popup.pdf({ preferCSSPageSize: true });
   expect(printed.toString('latin1').match(/\/Type \/Page\b/g)).toHaveLength(2);
   await popup.evaluate(() => { (window as any).printCalls = 0; window.print = () => { (window as any).printCalls++ }; });
@@ -501,16 +1063,16 @@ test('show preparation offers separate JPEGs, table signs, social graphics, and 
   await page.getByRole('spinbutton', { name: 'Tables', exact: true }).fill('3');
   await page.locator('.konvajs-content').click({ position: { x: 400, y: 250 } });
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Next: assign vendors' }).click();
-  await page.getByText('Add or import vendors', { exact: true }).click();
+  await page.getByRole('button', { name: 'Vendors', exact: true }).click();
+  await page.getByText('Add vendor', { exact: true }).click();
   await page.getByRole('textbox', { name: 'Vendor name' }).fill('River City Cards');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Auto-assign open booths' }).click();
-  await page.getByRole('button', { name: 'Next: case rentals' }).click();
+  await page.getByRole('button', { name: 'Case rentals', exact: true }).click();
   await page.getByRole('spinbutton', { name: 'Cases for River City Cards' }).fill('3');
   await expect(page.getByText('3 cases reserved')).toBeVisible();
-  await page.getByRole('button', { name: 'Next: print & share' }).click();
+  await page.getByRole('button', { name: 'Print & share', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Print & share' });
   const choice = dialog.getByRole('combobox', { name: 'What to print or share' });
   const { readFile } = await import('node:fs/promises');
@@ -532,3 +1094,181 @@ test('show preparation offers separate JPEGs, table signs, social graphics, and 
   await dialog.getByRole('button', { name: 'Close print and share' }).click();
   await expect(page.getByRole('spinbutton', { name: 'Cases for River City Cards' })).toHaveValue('3');
 });
+
+test('vendor import reviews store orders, blocks repeats, and applies one undoable change', async ({ page }) => {
+  await openEditor(page)
+  const button = (name: string) => page.getByRole('button', { name, exact:true })
+  await button('Vendors').click()
+  const dialog = page.getByRole('dialog',{name:'Import vendors'})
+  const source = 'order_number,billing_first_name,billing_last_name,billing_company,billing_email,item_name,item_quantity,status,event_name,table_type\n' +
+    '401,Avery,Lee,Prairie Sports,avery@example.com,Table booking,2,processing,Wichita,Standard\n' +
+    '402,Jordan,Diaz,River City,jordan@example.com,Table booking,1,on-hold,Wichita,Premium\n' +
+    '403,Morgan,Reed,Maple,reed@example.com,Table booking,1,cancelled,Wichita,Standard\n' +
+    '404,Casey,Smith,North Hall,casey@example.com,Table booking,3,completed,Topeka,Standard\n' +
+    '405,Jordan,Diaz,River City,jordan@example.com,Case rental,2,completed,Wichita,Premium'
+  async function preview() {
+    await button('Import vendors').click()
+    await dialog.locator('input[type=file]').setInputFiles({name:'woo.csv',mimeType:'text/csv',buffer:Buffer.from(source)})
+    await button('Match columns').click()
+    await expect(dialog.getByLabel('Public company')).toHaveValue('billing_company')
+    await dialog.getByLabel('Select one show').selectOption('Wichita')
+    await dialog.getByRole('checkbox',{name:/Table booking/}).check()
+    await button('Review vendors').click()
+    await expect(dialog.getByLabel('Public name row 1')).toHaveValue('Prairie Sports')
+    await expect(dialog.getByLabel('Include record 3')).toBeDisabled()
+    await expect(button('Apply import')).toBeDisabled()
+  }
+  await preview()
+  await dialog.getByRole('checkbox',{name:/I checked/}).check()
+  await dialog.getByLabel('Payment row 2').selectOption('partial')
+  await expect(button('Apply import')).toBeDisabled()
+  await dialog.getByRole('checkbox',{name:/I checked/}).check()
+  await button('Apply import').click()
+  await expect(dialog).toContainText('2 vendors added · 3 tables requested · 0 placed')
+  await button('View roster').click()
+  await expect(page.getByLabel('Vendor results',{exact:true})).toContainText('River City')
+  await preview()
+  await expect(dialog.getByText('Duplicate skipped')).toHaveCount(2)
+  await expect(dialog).toContainText('No new vendors to import')
+  await button('Close import').click()
+  await button('Undo').click()
+  await expect(page.getByLabel('Vendor results',{exact:true})).not.toContainText('River City')
+})
+
+test('phone grid supports creating a vendor without assigning a missing table', async ({page}) => {
+  await page.setViewportSize({width:390,height:844})
+  await openEditor(page)
+  const button = (name: string) => page.getByRole('button', {name,exact:true})
+  await button('Vendors').click()
+  await button('Import vendors').click()
+  const dialog = page.getByRole('dialog',{name:'Import vendors'})
+  const download = page.waitForEvent('download')
+  await button('Place later').click()
+  expect((await download).suggestedFilename()).toBe('Vendor-Import.csv')
+  await button('Spreadsheet view').click()
+  await dialog.getByLabel('Company row 1').fill('Elm Cards')
+  await dialog.getByLabel('Table Number row 1').fill('1-2')
+  await dialog.getByLabel('Quantity row 1').fill('2')
+  await button('Match columns').click()
+  await button('Review vendors').click()
+  await dialog.getByLabel('Resolve row 1').selectOption('create-unplaced')
+  await expect(dialog).toContainText('zero assignments')
+  await dialog.getByRole('checkbox',{name:/I checked/}).check()
+  await button('Apply import').click()
+  await expect(dialog).toContainText('2 tables requested · 0 placed')
+  await button('View roster').click()
+  await expect(page.getByLabel('Vendor results',{exact:true})).toContainText('Elm Cards')
+})
+
+test('Excel preview keeps source data out of saved shows and prevents a renamed order replay', async ({page}) => {
+  const {zipSync,strToU8} = await import('fflate')
+  // Generate a small XLSX locally to exercise the browser reader with no customer records.
+  const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const data = [['Order ID','Company','Email','Item','Item Qty','Variation','Other'],
+    ['private-ref-557','North Cards','north@example.com','Reservation','2','Premium','unmapped-value']]
+  const sheet = data.map((row,i) => '<row r="'+(i+1)+'">'+row.map((cell,j)=>
+    '<c r="'+String.fromCharCode(65+j)+(i+1)+'" t="inlineStr"><is><t>'+cell+'</t></is></c>').join('')+'</row>').join('')
+  const book = zipSync({
+    'xl/workbook.xml':strToU8('<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><sheets><sheet name="Bookings" sheetId="1" r:id="rId1"/></sheets></workbook>'),
+    'xl/_rels/workbook.xml.rels':strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="'+rel+'/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'),
+    'xl/worksheets/sheet1.xml':strToU8('<worksheet xmlns="'+ns+'"><dimension ref="A1:G2"/><sheetData>'+sheet+'</sheetData></worksheet>'),
+  })
+  await openEditor(page)
+  const button = (name: string) => page.getByRole('button',{name,exact:true})
+  const dialog = page.getByRole('dialog',{name:'Import vendors'})
+  await button('Vendors').click()
+  await button('Import vendors').click()
+  await dialog.locator('input[type=file]').setInputFiles({name:'orders.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(book)})
+  await expect(dialog).toContainText('First worksheet')
+  await button('Match columns').click()
+  await dialog.getByRole('checkbox',{name:/Reservation/}).check()
+  await button('Review vendors').click()
+  await expect(dialog.getByLabel('Tier row 1')).toHaveValue('Premium')
+  await expect(dialog.getByLabel('Quantity row 1')).toHaveValue('2')
+  const saved = () => page.evaluate(() => JSON.stringify(localStorage))
+  expect(await saved()).not.toContain('North Cards')
+  await dialog.getByRole('checkbox',{name:/I checked/}).check()
+  await button('Apply import').click()
+  await button('View roster').click()
+  await expect.poll(saved).toContain('North Cards')
+  expect(await saved()).not.toMatch(/private-ref-557|unmapped-value/)
+  await openEditor(page)
+  await button('Vendors').click()
+  await button('Import vendors').click()
+  await dialog.locator('textarea').fill('Order ID,Company,Email,Item,Item Qty\nPRIVATE-REF-557,South Cards,south@example.com,Reservation,4')
+  await button('Match columns').click()
+  await dialog.getByRole('checkbox',{name:/Reservation/}).check()
+  await button('Review vendors').click()
+  await expect(dialog).toContainText('Duplicate skipped')
+  await expect(dialog).toContainText('Order matches North Cards')
+  await expect(button('Apply import')).toBeDisabled()
+  await button('Close import').click()
+  expect(await saved()).not.toContain('South Cards')
+})
+
+test('clearing a shared device removes drafts and assets only for the open workspace', async ({page}) => {
+  await openEditor(page)
+  const other = 'floorplanner:account-other:layout'
+  await page.evaluate(async key => {
+    localStorage.setItem(key,'other')
+    localStorage.setItem('floorplanner:e2e-floorplanner:layouts:orphan','private')
+    await new Promise<void>((resolve,reject) => {
+      const req = indexedDB.open('floorplanner-plan-drafts',1)
+      req.onupgradeneeded = () => req.result.createObjectStore('drafts')
+      req.onsuccess = () => {
+        const tx = req.result.transaction('drafts','readwrite')
+        tx.objectStore('drafts').put('review','e2e-floorplanner:current:new')
+        tx.objectStore('drafts').put('keep','account-other:current:new')
+        tx.oncomplete = () => {req.result.close();resolve()}
+        tx.onerror = () => reject(tx.error)
+      }
+    })
+  },other)
+  await page.getByRole('textbox',{name:'Floor plan title'}).fill('Shared device draft')
+  await expect.poll(()=>page.evaluate(()=>JSON.stringify(localStorage))).toContain('Shared device draft')
+  await page.getByRole('button',{name:'Project',exact:true}).click()
+  await page.getByRole('menuitem',{name:/Open saved show/}).click()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByRole('button',{name:'Clear this workspace from this device'}).click()
+  await expect(page).toHaveURL(/\/floorplanner$/)
+  expect(await page.evaluate(key=>localStorage.getItem(key),other)).toBe('other')
+  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain('floorplanner:e2e-floorplanner')
+  const keys = await page.evaluate(()=>new Promise<IDBValidKey[]>(resolve=>{
+    const req=indexedDB.open('floorplanner-plan-drafts',1)
+    req.onsuccess=()=>{
+      const read=req.result.transaction('drafts').objectStore('drafts').getAllKeys()
+      read.onsuccess=()=>{req.result.close();resolve(read.result)}
+    }
+  }))
+  expect(keys).toEqual(['account-other:current:new'])
+})
+
+test('an old tab covers an open preview until the original account is verified again', async ({page}) => {
+  let valid = true
+  await page.route('**/api/floorplanner/cloud-session',route => {
+    const matches = route.request().headers()['x-floorplanner-workspace'] === 'account-fixture'
+    return valid && matches ? route.fulfill({ json:{available:false,authenticated:false} }) :
+      route.fulfill({status:401,json:{error:'Sign in again'}})
+  })
+  await openEditor(page, '/floorplanner/test-workspace?privacy=1')
+  const button = (name: string) => page.getByRole('button',{name,exact:true})
+  await button('Vendors').click()
+  await button('Import vendors').click()
+  const dialog = page.getByRole('dialog',{name:'Import vendors'})
+  await dialog.locator('textarea').fill('Company,Quantity\nCards,2')
+  await button('Match columns').click()
+  await button('Review vendors').click()
+  await expect(dialog.getByLabel('Public name row 1')).toHaveValue('Cards')
+  valid = false
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})))
+  const cover = page.getByRole('dialog',{name:'Check planner access'})
+  await expect(cover).toContainText('Planner hidden')
+  await page.keyboard.press('Escape')
+  await expect(cover).toBeVisible()
+  await expect(dialog).toBeHidden()
+  valid = true
+  await button('Retry').click()
+  await expect(cover).toBeHidden()
+  await expect(dialog.getByLabel('Public name row 1')).toHaveValue('Cards')
+})

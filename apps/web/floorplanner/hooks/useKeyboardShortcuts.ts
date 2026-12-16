@@ -12,7 +12,7 @@ import {
 } from '@floorplanner/store/index'
 import { createTableId } from '@floorplanner/lib/id'
 import { getNextLabelNumberForRoom } from '@floorplanner/lib/labels'
-import { buildAllSectionRenumberChanges, formatDisplayId } from '@floorplanner/domain/room-numbering'
+import { formatDisplayId } from '@floorplanner/domain/room-numbering'
 import type { TableId, TableObject } from '@floorplanner/domain/types'
 
 /** Clipboard entry — stores the table template for pasting. */
@@ -20,6 +20,7 @@ interface ClipboardEntry {
   width: number
   height: number
   rotation: number
+  premium: boolean
   shape: TableObject['shape']
   rowId: TableObject['rowId']
   sectionId: TableObject['sectionId']
@@ -50,13 +51,10 @@ export function useKeyboardShortcuts() {
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      // Ignore shortcuts when typing in an input, textarea, or contenteditable
       const target = e.target as HTMLElement
-      if (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable
-      ) return
+      if (e.defaultPrevented || e.altKey || useEditorStore.getState().showMode) return
+      if (target.closest('[role="dialog"]') || document.querySelector('dialog[open], [aria-modal="true"], [role="menu"]')) return
+      if (target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable="true"]') && e.key !== 'Escape') return
 
       const ctrl = e.ctrlKey || e.metaKey
 
@@ -66,9 +64,22 @@ export function useKeyboardShortcuts() {
         return
       }
 
-      if ((ctrl && e.key === 'y') || (ctrl && e.shiftKey && e.key === 'z')) {
+      if (ctrl && (e.key === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
         e.preventDefault()
         if (canRedo) redo()
+        return
+      }
+
+      // In vendor selection mode, Delete unassigns vendors rather than deleting tables.
+      const vendorBox = useEditorStore.getState().activeTool === 'box-select-vendors'
+      if (vendorBox && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault()
+        if (!e.repeat) useEditorStore.getState().clearSelectedVendorAssignments()
+        return
+      }
+      // Disable physical layout shortcuts and whole-map selection in this mode.
+      if (vendorBox && ((ctrl && ['a', 'c', 'v'].includes(e.key.toLowerCase())) || e.key === 'p')) {
+        e.preventDefault()
         return
       }
 
@@ -88,6 +99,7 @@ export function useKeyboardShortcuts() {
           height: t.height,
           rotation: t.rotation,
           shape: t.shape,
+          premium: t.premium,
           rowId: t.rowId,
           sectionId: t.sectionId,
           dx: t.x - minX,
@@ -136,7 +148,7 @@ export function useKeyboardShortcuts() {
               rowId: null,
               sectionId: entry.sectionId,
               order: 0,
-              premium: false,
+              premium: entry.premium,
             },
             timestamp: Date.now(),
           })
@@ -158,39 +170,14 @@ export function useKeyboardShortcuts() {
           const deletedIds = new Set(tablesToDelete.map(t => t.id))
           const affectedAssignments = Object.values(vendorAssignments)
             .filter(a => deletedIds.has(a.tableId))
-          dispatch({
+          const applied = dispatch({
             type: 'DELETE_TABLES',
             tables: tablesToDelete,
             affectedAssignments,
             timestamp: Date.now(),
           })
-          clearSelected()
-
-          // Auto-renumber all remaining tables to close gaps
-          const currentState = useEditorStore.getState()
-          const remaining = Object.values(currentState.tables)
-          if (remaining.length > 0) {
-            const changes = buildAllSectionRenumberChanges(
-              currentState.tables,
-              currentState.sections,
-              currentState.room,
-              'cw',
-            ).filter(change => (
-              change.prev.label !== change.next.label ||
-              change.prev.labelOverridden !== change.next.labelOverridden ||
-              change.prev.displayId !== change.next.displayId ||
-              change.prev.tableNumber !== change.next.tableNumber
-            ))
-            if (changes.length > 0) {
-              dispatch({
-                type: 'RENUMBER',
-                scope: 'layout',
-                scopeId: null,
-                changes,
-                timestamp: Date.now(),
-              })
-            }
-          }
+          // The store already renumbers as part of this undoable deletion.
+          if (applied) clearSelected()
         }
         return
       }
@@ -201,9 +188,14 @@ export function useKeyboardShortcuts() {
         return
       }
 
-      if ((e.key === 's' && !ctrl) || e.key === 'Escape') {
+      if (ctrl && e.key !== 'a') return
+      if (e.key === 'l') {
+        if (!e.repeat) useEditorStore.getState().toggleRoomLock()
+        return
+      }
+      if (e.key === 's' || e.key === 'Escape') {
         setActiveTool('select')
-        useEditorStore.getState().setDoorPlacementConfig(null)
+        if (e.key === 'Escape') useEditorStore.getState().setWorkspacePanel(null)
         return
       }
 
@@ -243,12 +235,12 @@ export function useKeyboardShortcuts() {
       }
 
       if (e.key === 'v' && !ctrl) {
-        useEditorStore.getState().togglePanelCollapsed('vendors')
+        useEditorStore.getState().setWorkspaceTab('vendors')
         return
       }
 
       if (e.key === 'w') {
-        useEditorStore.getState().togglePanelCollapsed('warnings')
+        useEditorStore.getState().setWorkspaceTab('review')
         return
       }
 

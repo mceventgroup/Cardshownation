@@ -3,12 +3,22 @@
   "ui": "tui",
   "tasks": {
     "build": {
-      "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "outputs": [".next/**", "!.next/cache/**"],
+      "dependsOn": [
+        "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        ".env*"
+      ],
+      "outputs": [
+        ".next/**",
+        "!.next/cache/**"
+      ],
       "env": [
         "DATABASE_URL",
-        "DIRECT_URL",
+        "CSN_STAGING",
+        "CIRCLE_NODE_TOTAL",
+        "TOKIO_WORKER_THREADS",
         "NEXT_PUBLIC_APP_URL",
         "ADMIN_SETUP_CODE",
         "ADMIN_SESSION_SECRET",
@@ -18,7 +28,7 @@
         "CRON_SECRET",
         "RESEND_API_KEY",
         "RESEND_FROM_EMAIL",
-        "BLOB_READ_WRITE_TOKEN",
+        "CSN_FLYER_DIRECTORY",
         "FLOORPLANNER_SESSION_SECRET",
         "FLOORPLANNER_ADMIN_PASSWORD",
         "CSN_DATA_MODE",
@@ -30,22 +40,39 @@
       "persistent": true
     },
     "lint": {
-      "dependsOn": ["^lint"]
+      "dependsOn": [
+        "^lint"
+      ]
     },
     "db:generate": {
-      "cache": false
+      "cache": false,
+      "env": [
+        "DATABASE_URL"
+      ]
     },
     "db:push": {
-      "cache": false
+      "cache": false,
+      "env": [
+        "DATABASE_URL"
+      ]
     },
     "db:migrate": {
-      "cache": false
+      "cache": false,
+      "env": [
+        "DATABASE_URL"
+      ]
     },
     "db:deploy": {
-      "cache": false
+      "cache": false,
+      "env": [
+        "DATABASE_URL"
+      ]
     },
     "db:seed": {
-      "cache": false
+      "cache": false,
+      "env": [
+        "DATABASE_URL"
+      ]
     }
   }
 }

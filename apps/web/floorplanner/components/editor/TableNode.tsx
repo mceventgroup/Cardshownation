@@ -150,7 +150,7 @@ const TableNode = memo(function TableNode({
   const detailsHeight = Math.max(0, h - detailsTop - bottomInset)
   const labelFontSize = showVendorDetails
     ? Math.min(14, Math.max(9, numberBandHeight * 0.72))
-    : Math.min(22, Math.max(11, Math.min(w, Math.max(10, h - topInset - bottomInset)) / 1.9))
+    : Math.min(22, numberBandHeight * 0.86, (w - 4) / (Math.max(1, (table.displayId || String(table.tableNumber)).length) * 0.7))
   const vendorNameFontSize = Math.min(13, Math.max(8, Math.min(w / 7.2, Math.max(10, detailsHeight) / 2.4)))
   const categoryFontSize = Math.min(10, Math.max(7, vendorNameFontSize - 1))
 

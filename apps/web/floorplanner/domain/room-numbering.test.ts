@@ -101,6 +101,41 @@ const squareZone = {
   polygon: [{ x: 0, y: 0 }, { x: 600, y: 0 }, { x: 600, y: 600 }, { x: 0, y: 600 }],
 }
 
+test('one clockwise perimeter then uninterrupted alternating rows across the center aisle', () => {
+  const at = (id: string, x: number, y: number) => ({ ...createTable(id, x, y, 'R1'), sectionId: null })
+  const perimeter = [
+    ...Array.from({ length: 15 }, (_, i) => at('top' + i, i * 100, 0)),
+    ...Array.from({ length: 9 }, (_, i) => at('right' + i, 1400, 60 + i * 60)),
+    ...Array.from({ length: 15 }, (_, i) => at('bottom' + i, 1400 - i * 100, 600)),
+    ...Array.from({ length: 8 }, (_, i) => at('left' + i, 0, 540 - i * 60)),
+  ]
+  const rows = Array.from({ length: 7 }, (_, r) => Array.from({ length: 14 }, (_, c) =>
+    ({ ...at(r + '-' + c, 60 + c * 88 + (c >= 7 ? 80 : 0), 90 + r * 70 + c % 3), width: 80 })))
+  const tables = Object.fromEntries([...perimeter, ...rows.flat()].reverse().map(t => [t.id, t]))
+  const changes = buildAllSectionRenumberChanges(tables, {}, null, 'perimeter-snake')
+  assert.deepEqual(changes.slice(0, 47).map(c => c.tableId), perimeter.map(t => t.id))
+  assert.deepEqual(changes.slice(47).map(c => c.tableId),
+    rows.flatMap((row, r) => (r % 2 ? [...row].reverse() : row).map(t => t.id)))
+  assert.deepEqual(changes.map(c => c.next.displayId), Array.from({ length: 145 }, (_, i) => String(i + 1)))
+
+  const fromBottom = buildAllSectionRenumberChanges(tables, {}, null, 'perimeter-snake', false, false, tableId('bottom0'))
+  assert.equal(fromBottom[0].tableId, 'bottom0')
+  assert.equal(fromBottom[47].tableId, '6-13')
+  assert.equal(fromBottom[61].tableId, '5-0')
+})
+
+test('snake rows use rendered centers, even for flipped tables and touching rows', () => {
+  const tables = {
+    a: createTable('a', 0, 0, 'R1'),
+    b: { ...createTable('b', 40, 20, 'R1'), rotation: 180 },
+    c: createTable('c', 0, 20, 'R1'),
+    d: createTable('d', 20, 20, 'R1'),
+  }
+  const section = { id: tables.a.sectionId!, name: 'Alpha', color: '#22c55e', order: 0 }
+  const changes = buildSectionRenumberChanges(tables, { [section.id]: section }, section.id, 'snake')
+  assert.deepEqual(changes.map(c => [c.tableId, c.next.displayId]), [['a', 'A01'], ['b', 'A02'], ['d', 'A03'], ['c', 'A04']])
+})
+
 test('a chosen outer starting table rotates only the first ring and inner starts are ignored', () => {
   const tables = Array.from({ length: 9 }, (_, index) => createTable(String(index), 50 + index % 3 * 100, 50 + Math.floor(index / 3) * 100, 'R1'))
   assert.deepEqual(sortTablesForRoom(tables, squareZone, 'cw', tables[2]).map(table => table.id), ['2', '5', '8', '7', '6', '3', '0', '1', '4'])

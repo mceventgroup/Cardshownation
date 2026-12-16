@@ -79,6 +79,7 @@ export default async function RootLayout({
     "csn_user",
   ].some((cookieName) => cookieStore.has(cookieName));
   const allowOptional =
+    process.env.CSN_STAGING !== "1" &&
     consent === "optional" &&
     !globalPrivacyControl &&
     !hasAuthenticatedSession &&

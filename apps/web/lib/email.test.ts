@@ -21,8 +21,14 @@ test("account setup and admin reset emails explain access and password setup", a
   const requests: any[] = [];
   process.env.RESEND_API_KEY = TEST_RESEND_CREDENTIAL;
   process.env.RESEND_FROM_EMAIL = "Card Show Nation <noreply@cardshownation.com>";
-  global.fetch = async (_input: any, init?: any) => {
-    requests.push(JSON.parse(init?.body ?? "{}"));
+  global.fetch = async (input, init) => {
+    assert.equal(input, "https://api.resend.com/emails");
+    assert.equal(init?.method, "POST");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), `Bearer ${TEST_RESEND_CREDENTIAL}`);
+    assert.equal(headers.get("content-type"), "application/json");
+    assert.ok(typeof init?.body === "string");
+    requests.push(JSON.parse(init.body));
     return new Response(JSON.stringify({ id: "email_test" }), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {

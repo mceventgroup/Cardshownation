@@ -14,6 +14,8 @@ import {
   saveLayoutAs,
   type DocumentSlice,
 } from './persistence'
+import { matchesWorkspace, WORKSPACE_HEADER, configureFloorplannerRuntime, staffDraftNamespace } from './runtime'
+import { forgetDeviceWorkspace, prepareDraftScope, useEditorStore } from '../store/index'
 import { DEFAULT_SETTINGS } from './defaults'
 import type { TableId, VendorId } from '../domain/types'
 
@@ -125,4 +127,79 @@ test('detaching an opened plan prevents autosave from overwriting the previous s
     assert.equal(loadFromLocalStorage()?.settings.eventName, 'Sunday')
     assert.equal(Object.keys(loadLayout(id)!.tables).length, 1)
   } finally { Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: previousStorage }) }
+})
+
+test('account and show switches isolate drafts, cloud links, history and pending imports', () => {
+  const old = globalThis.localStorage
+  Object.defineProperty(globalThis, 'localStorage', {configurable:true,value:new MemoryStorage()})
+  const first = staffDraftNamespace('admin','alice','show1')
+  const next = staffDraftNamespace('admin','bob','show1')
+  const change = (storageNamespace:string) => {
+    prepareDraftScope(storageNamespace)
+    configureFloorplannerRuntime({storageNamespace})
+  }
+  try {
+    change('show-show1')
+    saveLayoutAs('Legacy',makeProject())
+    change(first)
+    assert.equal(loadFromLocalStorage(), null)
+    saveLayoutAs('Alice',makeProject())
+    useEditorStore.setState({hasHydratedFromStorage:true})
+    useEditorStore.getState().loadDocumentSlice(makeProject(),{source:'cloud',cloudLayout:{id:'one',name:'Alice',revision:1}})
+    useEditorStore.getState().startImportSession('Company,Quantity\nPrivate,2')
+    change(next)
+    assert.equal(loadFromLocalStorage(),null)
+    assert.deepEqual(listLayouts(),[])
+    assert.equal(useEditorStore.getState().importSession,null)
+    assert.equal(useEditorStore.getState().activeCloudLayoutId,null)
+    assert.deepEqual(useEditorStore.getState().vendors,{})
+    assert.equal(useEditorStore.getState().history.past.length,0)
+    change(staffDraftNamespace('admin','alice','show2'))
+    assert.equal(loadFromLocalStorage(),null)
+    change(first)
+    assert.ok(loadFromLocalStorage())
+    assert.ok(localStorage.getItem('floorplanner:show-show1:layout'))
+  } finally {
+    change('default')
+    Object.defineProperty(globalThis,'localStorage',{configurable:true,value:old})
+  }
+})
+
+test('old tabs cannot follow a new account, role or show session', () => {
+  const headers = new Headers({[WORKSPACE_HEADER]: staffDraftNamespace('admin','alice','a/b')})
+  assert.ok(matchesWorkspace(headers,'alice','admin','a/b'))
+  assert.ok(!matchesWorkspace(headers,'bob','admin','a/b'))
+  assert.ok(!matchesWorkspace(headers,'alice','promoter','a/b'))
+  assert.ok(!matchesWorkspace(headers,'alice','admin','a'))
+  assert.ok(!matchesWorkspace(new Headers(),'alice','admin'))
+  headers.set(WORKSPACE_HEADER,'account-alice')
+  assert.ok(matchesWorkspace(headers,'alice','fan'))
+  assert.ok(!matchesWorkspace(headers,'bob','fan'))
+  assert.ok(!matchesWorkspace(headers,'alice','admin','a/b'))
+})
+
+test('forget device removes this scope including orphaned layouts and cancels delayed writes', async () => {
+  const old = globalThis.localStorage
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:new MemoryStorage()})
+  const scope = staffDraftNamespace('moderator','one')
+  try {
+    prepareDraftScope(scope)
+    configureFloorplannerRuntime({storageNamespace:scope})
+    localStorage.setItem('floorplanner:account-other:layout','other')
+    localStorage.setItem('floorplanner:'+scope+':layouts:orphan','private')
+    saveLayoutAs('Draft',makeProject())
+    useEditorStore.setState({hasHydratedFromStorage:true})
+    useEditorStore.getState().loadDocumentSlice(makeProject(),{source:'cloud',cloudLayout:{id:'one',name:'Private',revision:1}})
+    useEditorStore.getState().startImportSession('Company,Quantity\nPrivate,2')
+    await forgetDeviceWorkspace()
+    await new Promise(resolve => setTimeout(resolve,550))
+    assert.equal(localStorage.length,1)
+    assert.equal(localStorage.getItem('floorplanner:account-other:layout'),'other')
+    assert.equal(useEditorStore.getState().importSession,null)
+    assert.deepEqual(useEditorStore.getState().vendors,{})
+  } finally {
+    prepareDraftScope('default')
+    configureFloorplannerRuntime({storageNamespace:'default'})
+    Object.defineProperty(globalThis,'localStorage',{configurable:true,value:old})
+  }
 })

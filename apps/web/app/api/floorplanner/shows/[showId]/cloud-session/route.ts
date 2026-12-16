@@ -2,24 +2,25 @@ import { NextRequest, NextResponse } from "next/server";
 import { getFloorplanAccess, unauthorizedResponse } from "../shared";
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ showId: string }> }
 ) {
   const { showId } = await context.params;
-  const access = await getFloorplanAccess(showId);
+  const access = await getFloorplanAccess(showId, request.headers);
 
+  if (!access) return unauthorizedResponse();
   return NextResponse.json({
     available: true,
-    authenticated: Boolean(access),
+    authenticated: true,
   });
 }
 
 export async function POST(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ showId: string }> }
 ) {
   const { showId } = await context.params;
-  const access = await getFloorplanAccess(showId);
+  const access = await getFloorplanAccess(showId, request.headers);
   if (!access) {
     return unauthorizedResponse();
   }
@@ -28,11 +29,11 @@ export async function POST(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ showId: string }> }
 ) {
   const { showId } = await context.params;
-  const access = await getFloorplanAccess(showId);
+  const access = await getFloorplanAccess(showId, request.headers);
   if (!access) {
     return unauthorizedResponse();
   }

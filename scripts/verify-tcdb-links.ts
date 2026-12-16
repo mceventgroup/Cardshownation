@@ -7,16 +7,16 @@ const { db } = await import("../apps/web/lib/db");
 const publicLinks = await db.show.count({
   where: {
     OR: [
-      { websiteUrl: { contains: "tcdb.com", mode: "insensitive" } },
-      { facebookUrl: { contains: "tcdb.com", mode: "insensitive" } },
-      { ticketUrl: { contains: "tcdb.com", mode: "insensitive" } },
-      { flyerImageUrl: { contains: "tcdb.com", mode: "insensitive" } },
+      { websiteUrl: { contains: "tcdb.com" } },
+      { facebookUrl: { contains: "tcdb.com" } },
+      { ticketUrl: { contains: "tcdb.com" } },
+      { flyerImageUrl: { contains: "tcdb.com" } },
     ],
   },
 });
-const payloadRows = await db.$queryRawUnsafe<Array<{ count: number }>>(
-  `SELECT COUNT(*)::int AS count FROM "ShowSubmission" WHERE CAST("payloadJson" AS text) ILIKE '%tcdb.com%'`
-);
+const payloadRows = await db.$queryRaw<Array<{ count: bigint }>>`
+  SELECT COUNT(*) AS count FROM ShowSubmission WHERE LOWER(payloadJson) LIKE '%tcdb.com%'
+`;
 const submissionLinks = Number(payloadRows[0]?.count ?? 0);
 console.log(JSON.stringify({ publicLinks, submissionLinks }));
 await db.$disconnect();

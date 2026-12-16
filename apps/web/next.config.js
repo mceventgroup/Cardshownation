@@ -1,13 +1,10 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   distDir: process.env.NEXT_DIST_DIR?.trim() || ".next",
-  output: "standalone",
   poweredByHeader: false,
   serverExternalPackages: [
     "@prisma/client",
     ".prisma/client",
-    "@prisma/adapter-neon",
-    "@neondatabase/serverless",
     "sharp",
   ],
   images: {
@@ -33,10 +30,12 @@ const nextConfig = {
     ];
   },
   async headers() {
+    const staging = process.env.CSN_STAGING === "1";
     return [
       {
         source: "/:path*",
         headers: [
+          ...(staging ? [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] : []),
           {
             key: "Permissions-Policy",
             value: "camera=(), microphone=(), browsing-topics=()",

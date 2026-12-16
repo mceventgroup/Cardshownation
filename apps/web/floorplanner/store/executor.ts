@@ -54,6 +54,19 @@ export type MutableCanvasState = {
   settings: LayoutSettings
 }
 
+function changeBookings(state: MutableCanvasState, changes: readonly import('../domain/operations').BookingChange[], reverse: boolean) {
+  const touched = new Set<string>()
+  for (const change of changes) {
+    const v = reverse ? change.before : change.after
+    state.vendors[v.id] = {...v}
+    touched.add(v.id)
+  }
+  for (const a of Object.values(state.vendorAssignments)) if (touched.has(a.vendorId)) {
+    a.paymentStatus = state.vendors[a.vendorId].paymentStatus
+    a.vendorCategory = state.vendors[a.vendorId].category
+  }
+}
+
 export function applyCommand(state: MutableCanvasState, command: LayoutCommand): void {
   switch (command.type) {
     case 'UPDATE_MEASUREMENTS': { state.measurements = command.next; break }
@@ -95,6 +108,18 @@ export function applyCommand(state: MutableCanvasState, command: LayoutCommand):
       for (const r of command.rotations) {
         const t = state.tables[r.tableId]
         if (t) t.rotation = r.nextRotation
+      }
+      break
+    }
+
+    case 'SET_TABLE_HOLD': {
+      for (const change of command.changes) {
+        const table = state.tables[change.id]
+        if (table) {
+          const reason = change.after
+          if (reason) table.hold = reason
+          else delete table.hold
+        }
       }
       break
     }
@@ -210,6 +235,11 @@ export function applyCommand(state: MutableCanvasState, command: LayoutCommand):
 
     // ── Vendor assignment commands ────────────────────────────────────────
 
+    case 'REMOVE_VENDORS': {
+      for (const a of command.assignments) delete state.vendorAssignments[a.id]
+      for (const v of command.vendors) delete state.vendors[v.id]
+      break
+    }
     case 'ASSIGN_VENDOR': {
       if (command.prevAssignment) {
         delete state.vendorAssignments[command.prevAssignment.id]
@@ -224,6 +254,11 @@ export function applyCommand(state: MutableCanvasState, command: LayoutCommand):
       break
     }
 
+    case 'CLEAR_VENDOR_ASSIGNMENTS': {
+      for (const assignment of command.assignments) delete state.vendorAssignments[assignment.id]
+      break
+    }
+
     case 'CLEAR_VENDOR_ASSIGNMENT': {
       delete state.vendorAssignments[command.assignment.id]
       break
@@ -232,21 +267,16 @@ export function applyCommand(state: MutableCanvasState, command: LayoutCommand):
     case 'BATCH_ASSIGN_VENDORS':
     case 'APPLY_IMPORT': {
       if (command.type === 'APPLY_IMPORT') {
+        changeBookings(state,command.changes ?? [],false)
         for (const v of command.createdVendors) {
           state.vendors[v.id] = { ...v }
         }
       }
-      for (const a of command.replacedAssignments) {
+      if (command.type === 'BATCH_ASSIGN_VENDORS') for (const a of command.replacedAssignments) {
         delete state.vendorAssignments[a.id]
       }
       for (const a of command.createdAssignments) {
         state.vendorAssignments[a.id] = { ...a }
-      }
-      if (command.type === 'APPLY_IMPORT') {
-        for (const delta of command.vendorTableCountDeltas) {
-          const vendor = state.vendors[delta.vendorId]
-          if (vendor) vendor.tablesNeeded += delta.delta
-        }
       }
       break
     }
@@ -404,6 +434,18 @@ export function reverseCommand(state: MutableCanvasState, command: LayoutCommand
       break
     }
 
+    case 'SET_TABLE_HOLD': {
+      for (const change of command.changes) {
+        const table = state.tables[change.id]
+        if (table) {
+          const reason = change.before
+          if (reason) table.hold = reason
+          else delete table.hold
+        }
+      }
+      break
+    }
+
     case 'SET_TABLE_PREMIUM': {
       for (const id of command.tableIds) {
         const t = state.tables[id]
@@ -541,6 +583,11 @@ export function reverseCommand(state: MutableCanvasState, command: LayoutCommand
 
     // ── Vendor assignment commands ────────────────────────────────────────
 
+    case 'REMOVE_VENDORS': {
+      for (const v of command.vendors) state.vendors[v.id] = { ...v }
+      for (const a of command.assignments) state.vendorAssignments[a.id] = { ...a }
+      break
+    }
     case 'ASSIGN_VENDOR': {
       delete state.vendorAssignments[command.assignment.id]
       if (command.prevAssignment) {
@@ -555,6 +602,11 @@ export function reverseCommand(state: MutableCanvasState, command: LayoutCommand
       break
     }
 
+    case 'CLEAR_VENDOR_ASSIGNMENTS': {
+      for (const assignment of command.assignments) state.vendorAssignments[assignment.id] = { ...assignment }
+      break
+    }
+
     case 'CLEAR_VENDOR_ASSIGNMENT': {
       state.vendorAssignments[command.assignment.id] = { ...command.assignment }
       break
@@ -563,18 +615,15 @@ export function reverseCommand(state: MutableCanvasState, command: LayoutCommand
     case 'BATCH_ASSIGN_VENDORS':
     case 'APPLY_IMPORT': {
       if (command.type === 'APPLY_IMPORT') {
+        changeBookings(state,command.changes ?? [],true)
         for (const v of command.createdVendors) {
           delete state.vendors[v.id]
-        }
-        for (const delta of command.vendorTableCountDeltas) {
-          const vendor = state.vendors[delta.vendorId]
-          if (vendor) vendor.tablesNeeded -= delta.delta
         }
       }
       for (const a of command.createdAssignments) {
         delete state.vendorAssignments[a.id]
       }
-      for (const a of command.replacedAssignments) {
+      if (command.type === 'BATCH_ASSIGN_VENDORS') for (const a of command.replacedAssignments) {
         state.vendorAssignments[a.id] = { ...a }
       }
       break

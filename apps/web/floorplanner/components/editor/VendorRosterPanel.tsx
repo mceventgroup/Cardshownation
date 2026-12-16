@@ -14,12 +14,15 @@ import {
 } from '@floorplanner/store/index'
 import type { TableId, Vendor, VendorAssignment } from '@floorplanner/domain/types'
 import { resolveVendorBuckets, vendorDisplayName } from '@floorplanner/lib/vendor-resolution'
+import { inventoryGroups, rosterInventory, type InventoryFilter } from '@floorplanner/lib/show-inventory'
+import { downloadCSV, vendorReports } from '@floorplanner/domain/vendor-converter'
 import { autoAssignVendors } from '@floorplanner/domain/auto-assign'
 import { createAssignmentId } from '@floorplanner/lib/id'
 import { DRAFT_LAYOUT_ID } from '@floorplanner/lib/defaults'
 
 export type VendorFilter = 'all' | 'open' | 'partial' | 'complete' | 'premium'
 type VendorSortKey =
+  | 'registered'
   | 'company'
   | 'email'
   | 'category'
@@ -34,7 +37,7 @@ type VendorSortKey =
   | 'tableSize'
   | 'inventory'
 type SortDirection = 'asc' | 'desc'
-type ColumnKey = 'select' | VendorSortKey | 'delete'
+type ColumnKey = 'select' | Exclude<VendorSortKey, 'registered'> | 'delete'
 
 interface VendorSummary {
   key: string
@@ -204,6 +207,8 @@ function compareSummaries(a: VendorSummary, b: VendorSummary, sortKey: VendorSor
 
   let result = 0
   switch (sortKey) {
+    case 'registered':
+      return ((a.vendor?.registeredAt ?? Number.MAX_SAFE_INTEGER) - (b.vendor?.registeredAt ?? Number.MAX_SAFE_INTEGER)) * multiplier
     case 'company':
       result = a.company.localeCompare(b.company, undefined, { sensitivity: 'base' })
       break
@@ -261,6 +266,7 @@ export function useVendorGridData(
   sortKey: VendorSortKey = 'open',
   sortDirection: SortDirection = 'desc',
   premiumOnly = false,
+  inventoryFilters: InventoryFilter[] = [],
 ) {
   const vendors = useEditorStore(selectVendors)
   const assignments = useEditorStore(selectVendorAssignments)
@@ -295,8 +301,8 @@ export function useVendorGridData(
         tableSize: summarizeTableSizes(
           [bucket.vendor?.tableSize?.trim() ?? ''].filter(Boolean),
         ),
-        inventory: bucket.vendor?.inventory?.trim() ?? '',
-        isPremium: bucket.vendor?.premium ?? false,
+        inventory: rosterInventory(bucket.vendor),
+        isPremium: !!(bucket.vendor?.premium || bucket.vendor?.premiumTables),
       } satisfies VendorSummary
     })
   }, [assignments, tables, vendors])
@@ -307,6 +313,7 @@ export function useVendorGridData(
     return vendorSummaries
       .filter(summary => {
         if (premiumOnly && !summary.isPremium) return false
+        if (inventoryFilters.length && !inventoryGroups(summary.inventory).some(group => inventoryFilters.includes(group))) return false
         if (!q) return true
 
         return [
@@ -321,7 +328,7 @@ export function useVendorGridData(
           summary.inventory,
         ].some(value => value.toLowerCase().includes(q))
       })
-  }, [premiumOnly, search, vendorSummaries])
+  }, [premiumOnly, inventoryFilters, search, vendorSummaries])
 
   const filteredSummaries = useMemo(() => searchedSummaries
     .filter(summary => matchesFilter(summary, filter))
@@ -349,6 +356,7 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
   const fieldClassName =
     'border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400'
   const activeVendorId = useEditorStore(selectActiveVendorId)
+  const reviewingVendor = useEditorStore(s => s.reviewingVendor)
   const settings = useEditorStore(selectSettings)
   const tables = useEditorStore(selectTables)
   const vendors = useEditorStore(selectVendors)
@@ -365,10 +373,12 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
   const [columnWidths, setColumnWidths] = useState(DEFAULT_COLUMN_WIDTHS)
   const [selectedVendorIds, setSelectedVendorIds] = useState<Set<string>>(new Set())
   const [assignmentMessage, setAssignmentMessage] = useState<string | null>(null)
+  const [inventoryFilters, setInventoryFilters] = useState<InventoryFilter[]>([])
+  const placementWarning = useEditorStore(s => s.placementWarning)
   const [premiumOnly, setPremiumOnly] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const dialogRef = useRef<HTMLDialogElement>(null)
-  const { filteredSummaries, filterCounts, vendorSummaries } = useVendorGridData(search, filter, sortKey, sortDirection, premiumOnly)
+  const { filteredSummaries, filterCounts, vendorSummaries } = useVendorGridData(search, filter, sortKey, sortDirection, premiumOnly, inventoryFilters)
 
   useEffect(() => {
     if (expanded) dialogRef.current?.showModal()
@@ -466,41 +476,54 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
 
   function assignActiveVendorToSelection() {
     const vendor = activeVendorId ? vendors[activeVendorId] : null
-    if (!vendor) return
-    const tableIds = [...selectedIds].filter(id => Boolean(tables[id])) as TableId[]
+    if (!vendor || reviewingVendor) return
+    const tableIds = [...selectedIds].filter(id => tables[id] && assignmentMap.get(id as TableId)?.vendorId !== vendor.id) as TableId[]
     if (tableIds.length === 0) return
 
     const replacedAssignments = tableIds.flatMap(id => {
       const assignment = assignmentMap.get(id)
       return assignment ? [assignment] : []
     })
-    dispatch({
-      type: 'BATCH_ASSIGN_VENDORS',
+    const applied = dispatch({
+      type: 'BATCH_ASSIGN_VENDORS', manualPlacement: true,
       createdAssignments: tableIds.map(id => buildAssignment(vendor, id)),
       replacedAssignments,
       timestamp: Date.now(),
     })
+    if (!applied) return setAssignmentMessage('No assignments changed.')
     setAssignmentMessage(`Assigned ${tableIds.length} table${tableIds.length === 1 ? '' : 's'} to ${vendorDisplayName(vendor)}.`)
+  }
+
+  function exportRoster(publicOnly: boolean) {
+    const {staff, directory, personalNames} = vendorReports(tables, vendors, assignments)
+    if (!publicOnly) {
+      if (window.confirm('Download all vendors, including emails, payments and notes? Keep this staff file private.')) downloadCSV('Private-vendor-roster.csv', staff)
+    } else if (!directory) {
+      setAssignmentMessage('The directory needs assigned vendors with unique table labels. Check for missing tables or unmatched assignments.')
+    } else if (window.confirm(`Export ${directory.length - 1} public names and their tables? ${personalNames} use a contact name. Confirm you have reviewed the names for sharing.`)) {
+      downloadCSV('Public-vendor-directory.csv', directory)
+    }
   }
 
   function handleAutoAssign() {
     const result = autoAssignVendors(tables, vendors, assignments)
     if (result.assignments.length === 0) {
-      setAssignmentMessage('No open vendor needs could be matched to available tables.')
+      setAssignmentMessage('No matching block of open tables. Check premium status and adjacent space in each room.')
       return
     }
-    if (!window.confirm(`Assign ${result.assignments.length} open table${result.assignments.length === 1 ? '' : 's'} automatically? You can undo this in one step.`)) return
+    if (!window.confirm(`Assign ${result.assignments.length} open table${result.assignments.length === 1 ? '' : 's'} in registration order by tier and adjacent space? Undated bookings follow in roster order. ${result.unassignedVendors.length} bookings will still need placement. You can undo this in one step.`)) return
 
     const createdAssignments = result.assignments.map(item => {
       const vendor = vendors[item.vendorId]
       return buildAssignment(vendor, item.tableId)
     })
-    dispatch({
+    const applied = dispatch({
       type: 'BATCH_ASSIGN_VENDORS',
       createdAssignments,
       replacedAssignments: [],
       timestamp: Date.now(),
     })
+    if (!applied) return setAssignmentMessage('The roster or map changed. Check the selected tables and try again.')
     setAssignmentMessage(
       result.unassignedVendors.length > 0
         ? `Assigned ${createdAssignments.length} tables. ${result.unassignedVendors.length} vendor${result.unassignedVendors.length === 1 ? '' : 's'} still need space.`
@@ -653,6 +676,25 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
     rowRefs.current[keyboardVendorKey]?.scrollIntoView({ block: 'nearest' })
   }, [keyboardIndex, keyboardVendorKey])
 
+  const bookingFilters = (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700" role="group" aria-label="Booking filters">
+      <label className="flex items-center gap-1">
+        <input type="checkbox" checked={premiumOnly || filter === 'premium'} onChange={e => {
+          setPremiumOnly(e.target.checked)
+          if (filter === 'premium') onFilterChange('all')
+        }} />Premium only
+      </label>
+      {(['pokemon', 'sports'] as const).map(group => (
+        <label key={group} className="flex items-center gap-1">
+          <input type="checkbox" className="accent-teal-700" checked={inventoryFilters.includes(group)}
+            onChange={() => setInventoryFilters(current => current.includes(group)
+              ? current.filter(key => key !== group) : [...current, group])} />
+          {group === 'pokemon' ? 'Pokémon' : 'Sports'}
+        </label>
+      ))}
+    </div>
+  )
+
   const roster = (
     <div
       tabIndex={0}
@@ -664,11 +706,11 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
           {activeVendor ? (
             <>
               <span className="rounded-lg bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-800 ring-1 ring-teal-200">
-                Assigning: {vendorDisplayName(activeVendor)}
+                {reviewingVendor ? 'Viewing' : 'Assigning:'} {vendorDisplayName(activeVendor)}
               </span>
               <button
                 onClick={assignActiveVendorToSelection}
-                disabled={selectedTableCount === 0}
+                disabled={reviewingVendor || selectedTableCount === 0}
                 className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:bg-slate-300"
               >
                 Assign to {selectedTableCount || 0} selected
@@ -680,10 +722,13 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
           ) : (
             <span className="text-xs text-slate-600">Choose a vendor below, then click open tables on the map or assign the current selection.</span>
           )}
+          <button disabled={!Object.keys(vendors).length} onClick={() => exportRoster(false)} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium disabled:opacity-50">Private roster CSV</button>
+          <button disabled={!Object.keys(assignments).length} onClick={() => exportRoster(true)} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium disabled:opacity-50">Public directory CSV</button>
           <button onClick={handleAutoAssign} className="ml-auto rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100">
             Auto-assign open booths
           </button>
         </div>
+        {placementWarning && <p role="status" className="mt-1 text-xs text-amber-900">{placementWarning}</p>}
         {assignmentMessage && (
           <div className="mt-2 flex items-center justify-between gap-3 rounded-lg bg-white px-2.5 py-1.5 text-xs text-slate-600 ring-1 ring-slate-200">
             <span>{assignmentMessage}</span>
@@ -701,7 +746,7 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
             className={`min-w-[220px] flex-1 px-2 py-1 text-xs ${fieldClassName}`}
           />
           <div className="flex shrink-0 items-center gap-1">
-            {VENDOR_FILTERS.map(item => (
+            {VENDOR_FILTERS.filter(item => item.id !== 'premium').map(item => (
               <button
                 key={item.id}
                 onClick={() => onFilterChange(item.id)}
@@ -714,7 +759,7 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
               </button>
             ))}
           </div>
-          <label className="flex items-center gap-1 text-xs text-slate-700"><input type="checkbox" checked={premiumOnly} onChange={e => setPremiumOnly(e.target.checked)} />Premium only</label>
+          {bookingFilters}
           <button
             onClick={deleteSelectedVendors}
             disabled={selectedVendorIds.size === 0}
@@ -832,7 +877,16 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
                   </div>
                   <div className={`${cellClass('text-left')} flex min-w-0 items-center gap-2 py-1`}>
                     {settings.vendorColorCoding && summary.isPremium && <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />}
-                    <div className="truncate font-medium text-slate-900">{summary.company}</div>
+                    {summary.vendor && summary.assigned > 0 ? (
+                      <button type="button" className="truncate font-medium text-teal-800 hover:underline"
+                        aria-label={'Show tables for ' + summary.company}
+                        onClick={e => {
+                          e.stopPropagation()
+                          setActiveVendor(summary.vendor!.id, 'review')
+                          setExpanded(false)
+                          if (window.matchMedia('(max-width: 767px)').matches) useEditorStore.getState().setWorkspacePanel(null)
+                        }}>{summary.company}</button>
+                    ) : <div className="truncate font-medium text-slate-900">{summary.company}</div>}
                   </div>
                   <div className={`${cellClass('text-left')} py-1 text-slate-600`}>{summary.email || '-'}</div>
                   <div className={`${cellClass('text-left')} py-1 text-slate-600`}>{summary.category || '-'}</div>
@@ -844,6 +898,8 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
                         <input
                           type="checkbox"
                           checked={summary.isPremium}
+                          disabled={!!summary.vendor.locked || !!summary.vendor.premiumTables}
+                          title={summary.vendor.locked || summary.vendor.premiumTables ? 'Manage this booking in Show desk' : 'Premium booking'}
                           onChange={e => handleVendorFlagChange(summary.vendor!.id, e.target.checked)}
                           onClick={e => e.stopPropagation()}
                           className="h-4 w-4 rounded border-slate-300"
@@ -935,27 +991,38 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
         </div>
         <label className="flex items-center gap-2 text-xs text-slate-600">Sort
           <select aria-label="Sort vendors" value={`${sortKey}:${sortDirection}`} onChange={e => { const [key, direction] = e.target.value.split(':'); setSortKey(key as VendorSortKey); setSortDirection(direction as SortDirection) }} className={`min-w-0 flex-1 rounded-lg px-2 py-1.5 ${fieldClassName}`}>
-            <option value="company:asc">Name A–Z</option><option value="company:desc">Name Z–A</option><option value="open:desc">Most tables open</option><option value="need:desc">Largest booking</option><option value="assigned:desc">Most tables assigned</option>
-            {!['company:asc', 'company:desc', 'open:desc', 'need:desc', 'assigned:desc'].includes(`${sortKey}:${sortDirection}`) && <option value={`${sortKey}:${sortDirection}`}>{COLUMN_DEFS.find(column => column.key === sortKey)?.label} {sortDirection === 'asc' ? '↑' : '↓'}</option>}
+            <option value="registered:asc">Registration order</option><option value="company:asc">Name A–Z</option><option value="company:desc">Name Z–A</option><option value="open:desc">Most tables open</option><option value="need:desc">Largest booking</option><option value="assigned:desc">Most tables assigned</option>
+            {!['registered:asc', 'company:asc', 'company:desc', 'open:desc', 'need:desc', 'assigned:desc'].includes(`${sortKey}:${sortDirection}`) && <option value={`${sortKey}:${sortDirection}`}>{COLUMN_DEFS.find(column => column.key === sortKey)?.label} {sortDirection === 'asc' ? '↑' : '↓'}</option>}
           </select>
         </label>
-        <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={premiumOnly || filter === 'premium'} onChange={e => { setPremiumOnly(e.target.checked); if (filter === 'premium') onFilterChange('all') }} />Premium only</label>
+        {bookingFilters}
       </div>
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2" aria-label="Vendor results">
         {filteredSummaries.length === 0 && <p className="p-2 text-xs text-slate-500">No vendors match these filters.</p>}
         {filteredSummaries.map(summary => (
-          <button key={summary.key} disabled={!summary.vendor} onClick={() => { setActiveVendor(summary.vendor!.id); useEditorStore.getState().setActiveTool('select') }} onMouseEnter={() => summary.vendor && setHoveredVendor(summary.vendor.id)} onMouseLeave={() => setHoveredVendor(null)} aria-pressed={summary.vendor?.id === activeVendorId} className={`block w-full rounded-xl border p-3 text-left ${summary.vendor?.id === activeVendorId ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
+          <button key={summary.key} disabled={!summary.vendor} onClick={() => { setActiveVendor(summary.vendor!.id)
+            if (window.matchMedia('(max-width: 767px)').matches) useEditorStore.getState().setWorkspacePanel(null) }} onMouseEnter={() => summary.vendor && setHoveredVendor(summary.vendor.id)} onMouseLeave={() => setHoveredVendor(null)} aria-pressed={summary.vendor?.id === activeVendorId} className={`block w-full rounded-xl border p-3 text-left ${summary.vendor?.id === activeVendorId ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
             <span className="block break-words text-sm font-medium text-slate-900">{summary.company}</span>
-            <span className="mt-1 block text-xs text-slate-600">{summary.open === 0 ? 'Assigned' : summary.assigned > 0 ? 'Partial' : 'Open'} · {summary.assigned}/{summary.need} assigned · {summary.open} open{summary.isPremium ? ' · Premium' : ''}</span>
+            <span className="mt-1 block text-xs text-slate-600">{summary.vendor?.locked ? 'Locked · ' : ''}{summary.open === 0 ? 'Assigned' : summary.assigned > 0 ? 'Partial' : 'Open'} · {summary.assigned}/{summary.need} assigned · {summary.open} open{summary.vendor?.premiumTables ? ' · '+summary.vendor.premiumTables+' premium' : summary.isPremium ? ' · Premium' : ''}</span>
+            <span className="mt-1 block break-words text-xs font-medium text-teal-800">{summary.inventory || 'Inventory not listed'}</span>
             {summary.tables.length > 0 && <span className="mt-1 block break-words text-xs text-slate-500">Tables: {compressTableLabels(summary.tables)}</span>}
           </button>
         ))}
       </div>
       <div className="shrink-0 space-y-2 border-t border-slate-200 bg-slate-50 p-3">
         {activeVendor ? <>
-          <p className="text-xs text-slate-700">Assigning: <strong>{vendorDisplayName(activeVendor)}</strong>{activeSummary ? ` · ${activeSummary.open} open` : ''}</p>
-          <div className="flex flex-wrap gap-2"><button onClick={assignActiveVendorToSelection} disabled={selectedTableCount === 0} className="rounded-lg bg-teal-700 px-2 py-1.5 text-xs text-white disabled:bg-slate-300">Assign selection ({selectedTableCount})</button><button onClick={() => setActiveVendor(null)} className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs text-slate-700">Done</button></div>
-        </> : <p className="text-xs text-slate-500">Choose a vendor, then click open tables on the map.</p>}
+          <p className="text-xs text-slate-700">{reviewingVendor ? 'Viewing' : 'Assigning:'} <strong>{vendorDisplayName(activeVendor)}</strong>{activeSummary ? ` · ${activeSummary.open} open` : ''}</p>
+          {activeSummary?.inventory && <p className="line-clamp-2 break-words text-xs text-teal-800" title={activeSummary.inventory}>{activeSummary.inventory}</p>}
+          <div className="flex flex-wrap gap-2">
+            {reviewingVendor ? !activeVendor.locked && (
+              <button onClick={() => setActiveVendor(activeVendor.id, 'assign')} className="rounded-lg border border-teal-700 px-2 py-1.5 text-xs text-teal-800">Edit assignments</button>
+            ) : <>
+              {!!activeSummary?.assigned && <button onClick={() => setActiveVendor(activeVendor.id, 'review')} className="rounded-lg border border-teal-700 px-2 py-1.5 text-xs text-teal-800">Show tables</button>}
+              <button onClick={assignActiveVendorToSelection} disabled={selectedTableCount === 0} className="rounded-lg bg-teal-700 px-2 py-1.5 text-xs text-white disabled:bg-slate-300">Assign selection ({selectedTableCount})</button>
+            </>}
+            <button onClick={() => setActiveVendor(null)} className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs text-slate-700">Done</button>
+          </div>
+        </> : <p className="text-xs text-slate-500">Choose a vendor to place them or see their assigned tables.</p>}
         <button onClick={handleAutoAssign} className="w-full rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-xs font-medium text-blue-700">Auto-assign open booths</button>
         {assignmentMessage && <p role="status" className="text-xs text-slate-600">{assignmentMessage}</p>}
       </div>

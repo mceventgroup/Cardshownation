@@ -4,7 +4,10 @@ import type { DocumentSlice } from './persistence'
 import { DEFAULT_SETTINGS } from './defaults'
 import type { TableId, VendorId, VendorAssignmentId, LayoutId, RoomSegmentId } from '../domain/types'
 import { buildShareDocument, assignedVendors, assignmentText } from './share-assignments'
-import { buildDirectoryPages, buildFloorImage, buildSocialImage, buildTableFlyers } from './show-kit'
+import { buildDirectoryPages, buildFloorImage, buildSocialImage, buildTableFlyers, buildCategoryMapImage } from './show-kit'
+
+import { publicMap } from '../domain/public-map'
+import { CATEGORY_STYLES } from './inventory-categories'
 
 test('show kit creates one flyer per vendor with all tables and upcoming shows', () => {
   const data = makeProject()
@@ -222,4 +225,41 @@ test('shared vendor pages escape display text and exclude private data', () => {
   assert.ok(assignmentText(data, vendor.id).includes('Tables: 1'))
   assert.equal(assignedVendors(data).length, 1)
   assert.throws(() => buildShareDocument(data, 'missing'), /no assigned tables/)
+})
+
+
+test('category export has consistent fills and a bounded legend, and public map publishes only category keys', () => {
+  const data = makeProject()
+  const table = data.tables['table-1']
+  const vendor = data.vendors['vendor-1']
+  const assignment = data.vendorAssignments['table-1']
+  const tags = ['Raw Sports Cards', 'Graded Pokémon', 'One Piece', 'Non-Sport', 'Top Loaders', 'Other', 'Sports, Pokémon', '']
+  data.tables = {}; data.vendors = {}; data.vendorAssignments = {}
+  tags.forEach((inventory,index) => {
+    const id = ('t'+index) as TableId
+    const vid = ('v'+index) as VendorId
+    data.tables[id] = { ...table,id,x:100+index*120,y:120,displayId:String(index+1),label:String(index+1),tableNumber:index+1 }
+    data.vendors[vid] = { ...vendor,id:vid,name:'Cards '+index,companyName:'Cards '+index,inventory,category:null }
+    data.vendorAssignments[id] = { ...assignment,id:('a'+index) as VendorAssignmentId,tableId:id,vendorId:vid,vendorName:'Cards '+index }
+  })
+  const open = 'open' as TableId
+  data.tables[open] = { ...table,id:open,displayId:'9',label:'9',tableNumber:9,x:100,y:220 }
+  const before = JSON.stringify(data)
+  const result = buildCategoryMapImage(data)
+  for (const category of ['sports','pokemon','tcg','nonsport','supplies','other','mixed','unknown','open'] as const) {
+    const style = CATEGORY_STYLES[category]
+    assert.ok(result.svg.includes('fill="'+style.color+'"'))
+    assert.ok(result.svg.includes(style.label+' (1)'))
+  }
+  assert.ok(result.svg.includes('Vendor categories (tables)'))
+  const legend = result.svg.match(/<text x="[^"]+" y="(\d+(?:\.\d+)?)"[^>]*>Open tables \(1\)<\/text>/)!
+  assert.ok(Number(legend[1]) < result.height)
+  const spotlight = buildCategoryMapImage(data,'category:pokemon')
+  assert.ok(spotlight.svg.includes('Pokémon (2)'))
+  assert.ok(spotlight.svg.includes('Other vendors (6)'))
+  assert.doesNotMatch(spotlight.svg,/private-note|private@example.com|Raw Sports Cards/)
+  const map = publicMap(data)
+  assert.deepEqual(map.tables[6].categories, ['sports','pokemon'])
+  assert.doesNotMatch(JSON.stringify(map),/Raw Sports Cards|private-note|private@example.com|One Piece/)
+  assert.equal(JSON.stringify(data), before)
 })

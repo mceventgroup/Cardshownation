@@ -2,11 +2,13 @@
 // CSV IMPORT MODULE — IMPLEMENTATION
 // ─────────────────────────────────────────────────────────────────────────────
 
+import Papa from 'papaparse'
+import { bookingIndex, bookingTier } from './booking-identity'
 import type { TableObject } from './types'
 import type {
   ImportSession,
   ImportRow,
-  ImportRowStatus,
+  ImportConflictType, ImportConflict,
   FieldMapping,
   MappedImportRow,
   ConflictSummary,
@@ -16,48 +18,6 @@ import type { CSVImportModule, ParsedCSV, DetectedMapping, RowValidationError } 
 // ─────────────────────────────────────────────────────────────────────────────
 // HELPERS
 // ─────────────────────────────────────────────────────────────────────────────
-
-/** Parse one line of CSV, handling quoted fields and escaped quotes. */
-function parseCSVLine(line: string): string[] {
-  const fields: string[] = []
-  let i = 0
-  while (i <= line.length) {
-    if (i === line.length) {
-      // trailing comma produced an empty field
-      if (fields.length > 0) fields.push('')
-      break
-    }
-    if (line[i] === '"') {
-      i++ // skip opening quote
-      let field = ''
-      while (i < line.length) {
-        if (line[i] === '"') {
-          if (i + 1 < line.length && line[i + 1] === '"') {
-            field += '"'
-            i += 2
-          } else {
-            i++ // skip closing quote
-            break
-          }
-        } else {
-          field += line[i++]
-        }
-      }
-      fields.push(field)
-      if (i < line.length && line[i] === ',') i++
-    } else {
-      const end = line.indexOf(',', i)
-      if (end === -1) {
-        fields.push(line.slice(i).trim())
-        break
-      } else {
-        fields.push(line.slice(i, end).trim())
-        i = end + 1
-      }
-    }
-  }
-  return fields
-}
 
 const VALID_HEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
 
@@ -92,28 +52,28 @@ export function expandTableNumbers(value: string): string[] {
   const parts = trimmed.split(',')
 
   for (const part of parts) {
+    if (results.length > 5000) return []
     const p = part.trim()
-    if (!p) continue
+    if (!p) return []
 
     // Check for range pattern like "1-5" or "1 - 5"
     const rangeMatch = p.match(/^(\d+)\s*-\s*(\d+)$/)
     if (rangeMatch) {
       const start = parseInt(rangeMatch[1], 10)
       const end = parseInt(rangeMatch[2], 10)
-      if (!isNaN(start) && !isNaN(end) && end >= start && end - start < 1000) {
+      if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && end >= start && end - start < 1000) {
         for (let n = start; n <= end; n++) {
           results.push(String(n))
         }
       } else {
-        // Invalid range, keep as-is
-        results.push(p)
+        return []
       }
     } else {
       results.push(p)
     }
   }
 
-  return results
+  return results.length > 5000 ? [] : results
 }
 
 type PaymentStatusValue = 'unpaid' | 'partial' | 'paid' | 'comped' | 'unknown'
@@ -127,7 +87,8 @@ const PAYMENT_STATUS_ALIASES: Record<string, PaymentStatusValue> = {
 }
 
 function normalizePaymentStatus(value: string): PaymentStatusValue | null {
-  return PAYMENT_STATUS_ALIASES[value.toLowerCase().trim()] ?? null
+  const key = value.trim().toLowerCase().replace(/_/g, ' ')
+  return Object.hasOwn(PAYMENT_STATUS_ALIASES, key) ? PAYMENT_STATUS_ALIASES[key] : null
 }
 
 function normalizeEmail(value: string): string | null {
@@ -140,102 +101,73 @@ function normalizeEmail(value: string): string | null {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const csvImportModule: CSVImportModule = {
-  parseCSV(csvText: string, options?: { noHeaders?: boolean }): ParsedCSV {
-    let normalized = csvText.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-
-    // Auto-detect tab-separated data (pasted from spreadsheets):
-    // If the first line has tabs but no commas outside quotes, treat as TSV
-    const firstLine = normalized.split('\n')[0] ?? ''
-    if (firstLine.includes('\t') && !firstLine.includes(',')) {
-      normalized = normalized.split('\n').map(line => {
-        // Convert tabs to commas, quoting any fields that contain commas
-        return line.split('\t').map(field => {
-          const trimmed = field.trim()
-          return trimmed.includes(',') ? `"${trimmed.replace(/"/g, '""')}"` : trimmed
-        }).join(',')
-      }).join('\n')
+  parseCSV(csvText, options): ParsedCSV {
+    const empty = (message?: string) => ({ headers: [], rows: [], rowCount: 0, parseErrors: message ? [message] : [] })
+    if (!csvText.trim()) return empty()
+    if (new TextEncoder().encode(csvText).length > 10 * 1024 * 1024 || csvText.includes('\0')) {
+      return empty('Use a UTF-8 CSV or TSV file up to 10 MB.')
     }
-
-    const lines = normalized.split('\n')
-    // strip trailing empty lines
-    while (lines.length && lines[lines.length - 1].trim() === '') lines.pop()
-
-    if (lines.length === 0) {
-      return { headers: [], rows: [], rowCount: 0, parseErrors: [] }
+    const parsed = Papa.parse<string[]>(csvText.replace(/^\uFEFF/, ''), {
+      skipEmptyLines: 'greedy', delimitersToGuess: [',', '\t', ';'], preview: 5002,
+    })
+    const first = parsed.data[0]
+    if (!first) return empty()
+    if (parsed.errors.some(error => error.code !== 'UndetectableDelimiter')) {
+      return empty('Check quotes and separators in the file before importing.')
     }
-
-    const MAX_COLUMNS = 50
-    const MAX_HEADER_LEN = 100
-
-    // Auto-detect headerless data: if first row's last field looks like a
-    // table number (digits, ranges, commas), it's probably data, not a header.
-    const firstCells = parseCSVLine(lines[0])
-    const lastCell = (firstCells[firstCells.length - 1] ?? '').trim()
-    const looksLikeTableNumber = /^\d[\d,\s-]*$/.test(lastCell)
-    const hasNoHeaders = options?.noHeaders ?? looksLikeTableNumber
-
-    let headers: string[]
-    let dataStartLine: number
-
-    if (hasNoHeaders) {
-      // Generate generic column headers: Column A, Column B, ...
-      const colCount = Math.min(firstCells.length, MAX_COLUMNS)
-      headers = Array.from({ length: colCount }, (_, i) =>
-        `Column ${String.fromCharCode(65 + i)}`,
-      )
-      dataStartLine = 0 // first line IS data
-    } else {
-      const rawHeaders = firstCells.map(h => h.trim().slice(0, MAX_HEADER_LEN))
-      headers = rawHeaders.slice(0, MAX_COLUMNS)
-      dataStartLine = 1
+    if (first.length > 250) return empty('Select at most 250 columns.')
+    const noHeaders = options?.noHeaders ?? /^\d[\d,\s-]*$/.test(first[first.length - 1]?.trim())
+    const headers = first.map((v, i) => noHeaders || !v.trim()
+      ? 'Column ' + (i < 26 ? String.fromCharCode(65 + i) : i + 1) : v.trim())
+    if (headers.some(h => ['__proto__', 'constructor', 'prototype'].includes(h) || h.length > 250)
+      || new Set(headers.map(h => h.toLowerCase())).size !== headers.length) {
+      return empty('Give each column a unique, short header.')
     }
-
-    const parseErrors: string[] = []
-    const rows: Array<Record<string, string>> = []
-
-    const MAX_ROWS = 5000
-    for (let i = dataStartLine; i < lines.length && rows.length < MAX_ROWS; i++) {
-      if (!lines[i].trim()) continue
-      const cells = parseCSVLine(lines[i])
+    const records = noHeaders ? parsed.data : parsed.data.slice(1)
+    if (parsed.meta.truncated || records.length > 5000) return empty('Filter to one show with at most 5,000 rows.')
+    const rows: ParsedCSV['rows'] = []
+    for (const [i, cells] of records.entries()) {
       if (cells.length !== headers.length) {
-        parseErrors.push(
-          `Row ${i + 1}: expected ${headers.length} columns, got ${cells.length}`,
-        )
+        return empty(`Record ${i + 1} has ${cells.length} columns. Expected ${headers.length}. Check separators and quotes.`)
       }
-      const row: Record<string, string> = {}
-      headers.forEach((h, idx) => { row[h] = cells[idx] ?? '' })
-      rows.push(row)
+      rows.push(Object.fromEntries(headers.map((h, j) => [h, cells[j].trim()])))
     }
-
-    return { headers, rows, rowCount: rows.length, parseErrors }
+    return { rows, headers, rowCount: rows.length, parseErrors: [] }
   },
 
   detectColumns(headers: string[]): DetectedMapping {
     type Field = keyof FieldMapping
     const patterns: Record<Field, RegExp[]> = {
       tableNumber: [
+        /^(?:table number\(s\)|table labels|booth number|assigned tables)$/i,
         /^table\s*#$/i, /^table[\s_]?num(ber)?$/i, /^tbl[\s_]?#?$/i,
         /^table[\s_]?no\.?$/i, /^booth[\s_]?#?$/i, /^#$/,
       ],
       vendorName: [
+        /^(?:billing|customer)[ _](?:first[ _])?name$/i, /^first name \(billing\)$/i, /^(?:full|buyer|contact) name$/i,
         /^vendor[\s_]?name$/i, /^vendor$/i, /^name$/i,
-        /^exhibitor[\s_]?name$/i, /^exhibitor$/i, /^company$/i, /^business[\s_]?name$/i,
+        /^exhibitor[\s_]?name$/i, /^exhibitor$/i,
         /^first[\s_]?name$/i, /^first$/i,
       ],
       vendorLastName: [
+        /^(?:billing|customer)[ _]last[ _]name$/i, /^last name \(billing\)$/i,
         /^last[\s_]?name$/i, /^last$/i, /^surname$/i,
       ],
       companyName: [
+        /^company \(billing\)$/i, /^(?:company name|public name|shop name|display name|customer company)$/i,
         /^company$/i, /^company[\s_\(]?billing\)?$/i, /^business[\s_]?name$/i,
         /^billing[\s_]?company$/i, /^organization$/i, /^organisation$/i,
       ],
       email: [
+        /^(?:billing|customer)[ _]email(?: address)?$/i, /^email \(billing\)$/i,
         /^email$/i, /^e-?mail$/i, /^email[\s_]?address$/i, /^contact[\s_]?email$/i,
       ],
       vendorCategory: [
+        /^(?:table[ _](?:type|tier)|tier|premium|is[ _]premium|booth type)$/i,
         /^vendor[\s_]?cat(egory)?$/i, /^category$/i, /^cat$/i, /^type$/i,
       ],
       quantity: [
+        /^(?:lineitem|item|product)[ _](?:quantity|qty)$/i, /^(?:quantity \(- refund\)|quantity ordered|tables needed|number of tables)$/i,
         /^quantity$/i, /^qty$/i, /^tables?$/i, /^table[\s_]?count$/i,
         /^count$/i, /^booths?$/i,
       ],
@@ -250,6 +182,7 @@ export const csvImportModule: CSVImportModule = {
       color: [/^color$/i, /^colour$/i, /^table[\s_]?color$/i],
       notes: [/^notes?$/i, /^comments?$/i, /^remarks?$/i, /^memo$/i],
       paymentStatus: [
+        /^financial status$/i, /^paid$/i,
         /^payment[\s_]?status$/i, /^pay[\s_]?status$/i, /^payment$/i, /^paid[\s_]?status$/i,
       ],
       section: [/^section$/i, /^zone$/i, /^area$/i, /^section[\s_]?name$/i],
@@ -272,7 +205,9 @@ export const csvImportModule: CSVImportModule = {
     const unmappedHeaders: string[] = []
     const usedFields = new Set<Field>()
 
+    const shopify = headers.some(h => /^lineitem[ _]quantity$/i.test(h))
     for (const header of headers) {
+      if (shopify && /^name$/i.test(header)) { unmappedHeaders.push(header); continue }
       let bestField: Field | null = null
       let bestConf = 0
 
@@ -302,11 +237,16 @@ export const csvImportModule: CSVImportModule = {
   validateRow(row: Record<string, string>, mapping: FieldMapping): RowValidationError[] {
     const errors: RowValidationError[] = []
 
-    if (mapping.tableNumber !== null) {
-      const val = (row[mapping.tableNumber] ?? '').trim()
-      if (!val) errors.push({ field: 'tableNumber', value: val, message: 'Table number is required' })
+    for (const [field, header] of Object.entries(mapping) as [keyof FieldMapping, string | null][]) {
+      const value = header ? row[header]?.trim() || '' : ''
+      if (value.length > (field === 'tableNumber' ? 5000 : 1000) || /^[=+@＝＋－＠-]/.test(value)) {
+        errors.push({ field, value, message: 'Check long or formula-like text in ' + header })
+      }
     }
-
+    if (mapping.email) {
+      const email = (row[mapping.email] || '').trim()
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push({ field: 'email', value: email, message: 'Check this email address' })
+    }
     const firstName = mapping.vendorName !== null ? (row[mapping.vendorName] ?? '').trim() : ''
     const companyName = mapping.companyName !== null ? (row[mapping.companyName] ?? '').trim() : ''
     if (!firstName && !companyName) {
@@ -315,9 +255,8 @@ export const csvImportModule: CSVImportModule = {
 
     if (mapping.quantity !== null) {
       const val = (row[mapping.quantity] ?? '').trim()
-      const parsed = parseInt(val, 10)
-      if (!val || isNaN(parsed) || parsed < 1) {
-        errors.push({ field: 'quantity', value: val, message: 'Quantity must be a whole number of at least 1' })
+      if (!/^\d+(?:\.0+)?$/.test(val) || Number(val) < 1 || Number(val) > 5000) {
+        errors.push({ field: 'quantity', value: val, message: 'Quantity must be a whole number from 1 to 5,000' })
       }
     }
 
@@ -343,18 +282,18 @@ export const csvImportModule: CSVImportModule = {
   },
 
   buildSession(
-    parsed, mapping, existingTables, existingAssignments, layoutId, createdBy, sessionId,
+    parsed, mapping, existingTables, existingAssignments, layoutId, createdBy, sessionId, existingVendors = [],
   ): ImportSession {
     const now = new Date().toISOString()
 
-    const tablesByLabel = new Map<string, TableObject>()
-    for (const t of existingTables) {
-      tablesByLabel.set(t.label.toLowerCase().trim(), t)
+    const tablesByLabel = new Map<string, TableObject | null>()
+    for (const table of existingTables) {
+      const key = table.label.trim().toLowerCase()
+      tablesByLabel.set(key, tablesByLabel.has(key) ? null : table)
     }
-
-    const assignedTableIds = new Set(existingAssignments.map(a => a.tableId))
-    const seenLabels = new Map<string, number>() // label → first rowIndex
-
+    const occupied = new Map(existingAssignments.map(a => [a.tableId, a.vendorName || 'another vendor']))
+    const seenLabels = new Map<string, number>()
+    const bookings = bookingIndex(existingVendors)
     const rows: ImportRow[] = []
 
     for (let rowIndex = 0; rowIndex < parsed.rows.length; rowIndex++) {
@@ -380,12 +319,17 @@ export const csvImportModule: CSVImportModule = {
       const rawPayStatus = mapping.paymentStatus ? rawData[mapping.paymentStatus] ?? '' : ''
       const normStatus   = normalizePaymentStatus(rawPayStatus)
 
+      const category = mapping.vendorCategory ? bookingTier(rawData[mapping.vendorCategory] ?? '', mapping.vendorCategory) : ''
       const sharedFields = {
+        premiumTables: parsed.premiumCounts?.[rowIndex],
+        registeredAt: parsed.registrationTimes?.[rowIndex],
+        orderFingerprint: parsed.orderFingerprints?.[rowIndex],
+        additionalOrderFingerprints: parsed.additionalOrderFingerprints?.[rowIndex],
         firstName,
         lastName,
         companyName: companyName || null,
         email,
-        vendorCategory: mapping.vendorCategory ? (rawData[mapping.vendorCategory] ?? '').trim() || null : null,
+        vendorCategory: category || null,
         quantity,
         tableSize,
         inventory,
@@ -395,83 +339,57 @@ export const csvImportModule: CSVImportModule = {
         section:        mapping.section        ? (rawData[mapping.section]        ?? '').trim() || null : null,
       }
 
-      // invalid-field check (on the original row)
-      const valErrors = csvImportModule.validateRow(rawData, mapping)
-      if (valErrors.length > 0) {
-        const mapped: MappedImportRow = { tableNumber: rawTableNumber, vendorName, ...sharedFields }
-        rows.push({
-          rowIndex, rawData, mapped,
-          status: 'conflict' as ImportRowStatus,
-          conflict: {
-            type: 'invalid-field',
-            message: valErrors.map(e => e.message).join('; '),
-            affectedTableId: null,
-            resolution: null,
-          },
-        })
-        continue
-      }
-
-      // Expand table numbers: "1,2,3" or "1-5" → multiple entries
       const mapped: MappedImportRow = { tableNumber: rawTableNumber, vendorName, ...sharedFields }
-
-      if (expandedTables.length === 0) {
-        rows.push({ rowIndex, rawData, mapped, status: 'valid' as ImportRowStatus, conflict: null })
-        continue
-      }
-
-      let conflict: ImportRow['conflict'] = null
-      for (const tableNumber of expandedTables) {
-        const labelKey = tableNumber.toLowerCase()
-        if (seenLabels.has(labelKey)) {
-          const firstRow = seenLabels.get(labelKey)!
-          conflict = {
-            type: 'duplicate-in-import',
-            message: `Table "${tableNumber}" appears more than once (first at row ${firstRow + 1})`,
-            affectedTableId: null,
-            resolution: null,
+      const errors = csvImportModule.validateRow(rawData, mapping)
+      const split=mapped.premiumTables
+      if ((split!==undefined && (!Number.isInteger(split)||split<1||split>=quantity||rawTableNumber)) ||
+        (category.toLowerCase()==='mixed' && split===undefined))
+        errors.push({field:'vendorCategory',value:category,message:'Review split quantities or select a single tier'})
+      if (category === 'Check tier') errors.push({ field: 'vendorCategory', value: category, message: 'Select Standard or Premium for this booking' })
+      const identity = { name: vendorName, email, orderFingerprint: mapped.orderFingerprint, additionalOrderFingerprints: mapped.additionalOrderFingerprints }
+      const match = bookings.match(identity)
+      const targetIds: TableObject['id'][] = []
+      const issue = (type: ImportConflictType, message: string, affectedTableId: TableObject['id'] | null = null): ImportConflict =>
+        ({ type, message, affectedTableId, resolution: null })
+      let conflict: ImportConflict | null = null
+      if (errors.length) {
+        conflict = issue('invalid-field', errors.map(e => e.message).join('. '))
+      } else if (match) {
+        conflict = issue('duplicate-vendor', match + '. No tables added. Check any additional orders separately.')
+        conflict.resolution = 'skip'
+      } else if (rawTableNumber && (!expandedTables.length || expandedTables.length !== quantity)) {
+        conflict = issue('quantity-mismatch', 'The number of labels must match the requested quantity.')
+      } else {
+        const local = new Set<string>()
+        for (const label of expandedTables) {
+          const key = label.toLowerCase()
+          const table = tablesByLabel.get(key)
+          if (local.has(key) || seenLabels.has(key)) {
+            conflict = issue('duplicate-in-import', 'Repeated table ' + label + ' in this file.')
+          } else if (table === null) {
+            conflict = issue('ambiguous-label', 'More than one table is labeled ' + label + ' on the map.')
+          } else if (!table) {
+            conflict = issue('table-not-found', 'Table ' + label + ' is missing from the map.')
+          } else if (table.hold) {
+            conflict = issue('already-assigned', 'Table ' + label + ' is held for ' + table.hold.toLowerCase() + ' use.', table.id)
+          } else if (occupied.has(table.id)) {
+            conflict = issue('already-assigned', 'Table ' + label + ' belongs to ' + occupied.get(table.id) + '.', table.id)
+          } else if (Boolean(table.premium) !== (mapped.vendorCategory?.toLowerCase() === 'premium')) {
+            conflict = issue('tier-mismatch', 'Table ' + label + ' is ' + (table.premium ? 'premium' : 'standard') + '. Check the booking tier.', table.id)
+          } else {
+            local.add(key)
+            targetIds.push(table.id)
           }
-          break
+          if (conflict) break
         }
-
-        const table = tablesByLabel.get(labelKey)
-        if (!table) {
-          conflict = {
-            type: 'table-not-found',
-            message: `No table labeled "${tableNumber}" found on the floor plan`,
-            affectedTableId: null,
-            resolution: null,
-          }
-          break
-        }
-
-        if (assignedTableIds.has(table.id)) {
-          conflict = {
-            type: 'already-assigned',
-            message: `Table "${tableNumber}" already has a vendor assigned`,
-            affectedTableId: table.id,
-            resolution: null,
-          }
-          break
-        }
+        if (!conflict) for (const key of local) seenLabels.set(key, rowIndex)
       }
-
-      if (conflict) {
-        rows.push({
-          rowIndex,
-          rawData,
-          mapped,
-          status: 'conflict' as ImportRowStatus,
-          conflict,
-        })
-        continue
-      }
-
-      for (const tableNumber of expandedTables) {
-        seenLabels.set(tableNumber.toLowerCase(), rowIndex)
-      }
-
-      rows.push({ rowIndex, rawData, mapped, status: 'valid' as ImportRowStatus, conflict: null })
+      if (!errors.length && !match) bookings.remember(identity, vendorName + ' in this file (' + quantity + ' requested)')
+      rows.push({
+        rowIndex, rawData, mapped, targetIds: conflict ? [] : targetIds,
+        status: !conflict ? 'valid' : conflict.resolution === 'skip' ? 'skipped' : 'conflict',
+        conflict,
+      })
     }
 
     return {
@@ -501,8 +419,7 @@ export const csvImportModule: CSVImportModule = {
       } else if (row.status === 'conflict') {
         if (row.conflict?.resolution === 'skip') {
           skippedRows++
-        } else if (row.conflict?.resolution !== null && row.conflict?.resolution !== undefined) {
-          // resolved (overwrite / create-unplaced) — counts as valid
+        } else if (row.conflict?.resolution === 'create-unplaced' && canCreateUnplaced(row.conflict)) {
           validRows++
         } else {
           // unresolved
@@ -524,11 +441,12 @@ export const csvImportModule: CSVImportModule = {
   },
 
   isReadyToApply(session): boolean {
-    if (session.conflictSummary.conflictRows > 0) return false
-    return session.rows.some(r =>
-      r.status === 'valid' ||
-      (r.status === 'conflict' && r.conflict?.resolution === 'overwrite') ||
-      (r.status === 'conflict' && r.conflict?.resolution === 'create-unplaced'),
-    )
+    const summary = csvImportModule.recomputeSummary(session.rows)
+    return summary.conflictRows === 0 && summary.validRows > 0 && session.rows.reduce((total, row) =>
+      total + (row.status === 'valid' || row.conflict?.resolution === 'create-unplaced' ? row.mapped.quantity : 0), 0) <= 5000
   },
+}
+
+export function canCreateUnplaced(issue: ImportConflict): boolean {
+  return issue.type !== 'invalid-field' && issue.type !== 'duplicate-vendor'
 }

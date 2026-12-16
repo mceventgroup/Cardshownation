@@ -20,11 +20,11 @@ function badRequest(message: string) {
 }
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ showId: string }> }
 ) {
   const { showId } = await context.params;
-  const access = await getFloorplanAccess(showId);
+  const access = await getFloorplanAccess(showId, request.headers);
   if (!access) {
     return unauthorizedResponse();
   }
@@ -42,7 +42,7 @@ export async function POST(
   context: { params: Promise<{ showId: string }> }
 ) {
   const { showId } = await context.params;
-  const access = await getFloorplanAccess(showId);
+  const access = await getFloorplanAccess(showId, request.headers);
   if (!access) {
     return unauthorizedResponse();
   }

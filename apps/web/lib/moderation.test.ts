@@ -4,7 +4,7 @@ import test, { afterEach, before, mock } from "node:test";
 
 const nextCache = createRequire(import.meta.url)("next/cache") as typeof import("next/cache");
 
-process.env.DATABASE_URL ??= "postgresql://user@localhost:5432/csn_test";
+process.env.DATABASE_URL ??= "mysql://user@127.0.0.1:3306/csn";
 process.env.CSN_DATA_MODE = "live";
 
 let db: typeof import("./db").db;

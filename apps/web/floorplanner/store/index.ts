@@ -1,3 +1,4 @@
+import { checkpoint, versions } from '../lib/desk-storage'
 import { syncImportedRooms } from '@floorplanner/lib/plan-editing'
 import type { Measurement } from '@floorplanner/domain/types'
 // ─────────────────────────────────────────────────────────────────────────────
@@ -23,12 +24,15 @@ import { EMPTY_HISTORY } from '@floorplanner/domain/commands'
 import type { ImportSession, FieldMapping, ConflictResolution } from '@floorplanner/domain/document'
 import { DEFAULT_SETTINGS, DRAFT_LAYOUT_ID } from '@floorplanner/lib/defaults'
 import {
-  loadFromLocalStorage, extractDocumentSlice, saveToLocalStorage, clearLocalStorage,
+  clearAllLayouts, loadFromLocalStorage, extractDocumentSlice, saveToLocalStorage, clearLocalStorage,
   readCloudSaveLink, writeCloudSaveLink, detachActiveLayout, saveLayoutAs, loadLayout, restoreBackgroundImagePayloads, saveToFile as saveToFileLib, parseFilePayload, getActiveLayoutEntry,
   type DocumentSlice,
 } from '@floorplanner/lib/persistence'
+import { planDraft } from '../lib/plan-draft'
 import { getFloorplannerStorageNamespace } from '@floorplanner/lib/runtime'
-import { csvImportModule, expandTableNumbers } from '@floorplanner/domain/csv-import.impl'
+import type { ParsedCSV } from '@floorplanner/domain/csv-import'
+import { approvePlacement } from './placement'
+import { csvImportModule, canCreateUnplaced } from '@floorplanner/domain/csv-import.impl'
 import { getDefaultRoomId, getRoomZones, syncRoomFieldsForTables, numberNewTablesWhileLocked } from '@floorplanner/domain/room-numbering'
 import { createImportSessionId, createAssignmentId, createVendorId } from '@floorplanner/lib/id'
 import { applyCommand, reverseCommand } from './executor'
@@ -57,6 +61,7 @@ function safeAssignDefined<T extends object>(target: T, updates: Partial<T>): vo
 }
 
 function applyDocumentSliceToState(state: EditorState, slice: DocumentSlice): void {
+  state.importSession = null
   state.documentGeneration++
   state.cloudSaveStatus = 'idle'
   state.cloudSaveError = null
@@ -72,11 +77,7 @@ function applyDocumentSliceToState(state: EditorState, slice: DocumentSlice): vo
   state.backgroundImages = slice.backgroundImages
   state.settings = slice.settings
   state.selectedIds = new Set()
-  state.activeTool = 'select'
-  state.activeVendorId = null
-  state.hoveredVendorId = null
-  state.selectedDoorId = null
-  state.selectedSegmentId = null
+  resetWorkspace(state)
   state.showMode = false
   state.showCaseHighlights = false
   state.showSectionColors = false
@@ -97,7 +98,38 @@ function createDocumentHash(slice: DocumentSlice): string {
 // TYPES
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type ActiveTool = 'select' | 'hand' | 'place-table' | 'place-row' | 'draw-room' | 'draw-room-circle' | 'draw-room-freehand' | 'split-room' | 'place-door' | 'measure'
+export type ActiveTool = 'select' | 'hand' | 'box-select-vendors' | 'place-table' | 'place-row' | 'draw-room' | 'draw-room-circle' | 'draw-room-freehand' | 'split-room' | 'place-door' | 'measure'
+export type WorkspaceTab = 'venue' | 'tables' | 'vendors' | 'review'
+export type WorkspacePanel = 'room' | 'doors' | 'zones' | 'plan' | 'settings' | 'edit' | 'numbering' | 'measure' | 'roster' | 'cases' | 'checks'
+
+const initialPanels: Record<WorkspaceTab, WorkspacePanel | null> = {
+  venue: 'room', tables: null, vendors: 'roster', review: 'checks',
+}
+
+// Interaction state is transient. Keep selections for editing or bulk assignment.
+function stopInteraction(state: EditorState) {
+  // Never carry a vendor-only selection into a physical table editing tool.
+  if (state.activeTool === 'box-select-vendors') state.selectedIds = new Set()
+  state.activeTool = 'select'
+  state.repeatPlacement = false
+  state.activeVendorId = null
+  state.reviewingVendor = false
+  state.placementWarning = null
+  state.hoveredVendorId = null
+  state.doorPlacementConfig = null
+  state.selectedDoorId = null
+  state.selectedSegmentId = null
+  state.reviewUnassignedTables = false
+}
+
+function resetWorkspace(state: EditorState) {
+  stopInteraction(state)
+  state.workspaceTab = 'tables'
+  state.workspacePanel = null
+  state.rowBuilderConfig = null
+  state.tableBuilderConfig = null
+}
+
 export type DocumentSource = 'browser' | 'cloud' | 'file'
 
 type RowBuilderState = {
@@ -137,6 +169,15 @@ export interface EditorState {
   // ── UI state (ephemeral) ────────────────────────────────────────────────
   selectedIds: Set<string>
   activeTool: ActiveTool
+  workspaceTab: WorkspaceTab
+  workspacePanel: WorkspacePanel | null
+  repeatPlacement: boolean
+  setWorkspaceTab: (tab: WorkspaceTab) => void
+  setWorkspacePanel: (panel: WorkspacePanel | null) => void
+  setRepeatPlacement: (repeat: boolean) => void
+  finishPlacement: (ids: string[]) => void
+  placementWarning: string | null
+  reviewingVendor: boolean
   activeVendorId: VendorId | null   // vendor being assigned to tables
   hoveredVendorId: VendorId | null  // vendor hovered in roster for canvas emphasis
   selectedDoorId: string | null     // door selected for editing
@@ -151,12 +192,12 @@ export interface EditorState {
   stagePosition: Point
 
   // ── Builder configs (read by canvas mouse handlers) ────────────────────
-  tableBuilderConfig: { tableWidth: number; tableHeight: number } | null
+  tableBuilderConfig: { tableWidth: number; tableHeight: number; shape: 'round' | 'rectangle' } | null
   rowBuilderConfig: RowBuilderState | null
   doorPlacementConfig: { widthIn: number; kind: 'door' | 'entrance' } | null
 
   // ── Canvas actions ───────────────────────────────────────────────────────
-  dispatch: (command: LayoutCommand) => void
+  dispatch: (command: LayoutCommand) => boolean
   undo: () => void
   redo: () => void
 
@@ -172,6 +213,7 @@ export interface EditorState {
   // ── Panel actions ──────────────────────────────────────────────────────
   togglePanelCollapsed: (panelId: string) => void
   setGridVisible: (visible: boolean) => void
+  toggleRoomLock: () => void
   setShowMode: (visible: boolean) => void
   setShowCaseHighlights: (visible: boolean) => void
   setShowSectionColors: (visible: boolean) => void
@@ -179,7 +221,7 @@ export interface EditorState {
   setReviewUnassignedTables: (visible: boolean) => void
 
   // ── Builder config actions ─────────────────────────────────────────────
-  setTableBuilderConfig: (config: { tableWidth: number; tableHeight: number } | null) => void
+  setTableBuilderConfig: (config: { tableWidth: number; tableHeight: number; shape: 'round' | 'rectangle' } | null) => void
   setRowBuilderConfig: (config: RowBuilderState | null) => void
   setDoorPlacementConfig: (config: { widthIn: number; kind: 'door' | 'entrance' } | null) => void
 
@@ -193,7 +235,8 @@ export interface EditorState {
   addVendor: (vendor: Vendor) => void
   updateVendor: (id: VendorId, updates: Partial<Omit<Vendor, 'id'>>) => void
   removeVendor: (id: VendorId) => void
-  setActiveVendor: (id: VendorId | null) => void
+  clearSelectedVendorAssignments: () => boolean
+  setActiveVendor: (id: VendorId | null, mode?: 'auto' | 'assign' | 'review') => void
   setHoveredVendor: (id: VendorId | null) => void
   setSelectedDoor: (id: string | null) => void
   setSelectedSegmentId: (id: RoomSegmentId | null) => void
@@ -221,10 +264,11 @@ export interface EditorState {
 
   // ── CSV Import actions ─────────────────────────────────────────────────
   importSession: ImportSession | null
-  startImportSession: (csvText: string) => void
+  startImportSession: (source: string | ParsedCSV, mapping?: FieldMapping) => void
   updateImportMapping: (mapping: FieldMapping) => void
   resolveImportConflict: (rowIndex: number, resolution: ConflictResolution) => void
-  applyImport: () => void
+  changeBooking: (before:Vendor, after:Vendor) => boolean
+  applyImport: (changes?: import('../domain/operations').BookingChange[]) => boolean
   cancelImport: () => void
 
   // ── Background image actions ────────────────────────────────────────────
@@ -274,6 +318,11 @@ export const useEditorStore = create<EditorState>()(
     history:       EMPTY_HISTORY,
     selectedIds:   new Set<string>(),
     activeTool:    'select',
+    workspaceTab: 'tables',
+    workspacePanel: null,
+    repeatPlacement: false,
+    placementWarning: null,
+    reviewingVendor: false,
     activeVendorId: null,
     hoveredVendorId: null,
     selectedDoorId: null,
@@ -343,17 +392,23 @@ export const useEditorStore = create<EditorState>()(
         }
       })
       if (slice) {
-        void restoreBackgroundImagePayloads(slice).then(restored => {
-          set(state => {
-            state.backgroundImages = restored.backgroundImages
-          })
-        })
+        restoreImages(slice)
       }
     },
 
     dispatch(command) {
-      if (get().settings.numberingLocked && (command.type === 'RENUMBER' || command.type === 'RELABEL_TABLE')) return
+      if (get().settings.numberingLocked && (command.type === 'RENUMBER' || command.type === 'RELABEL_TABLE')) return false
+      let warning: string | null = null
+      if (!approvePlacement(get(), command, message => { warning = message })) return false
+      if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined' &&
+        ['APPLY_IMPORT','REMOVE_VENDORS','BATCH_ASSIGN_VENDORS','CLEAR_VENDOR_ASSIGNMENTS','DELETE_TABLES','DELETE_ROW'].includes(command.type)
+        && !(command.type === 'APPLY_IMPORT' && !command.createdVendors.length && command.changes?.length === 1 && !get().importSession)) {
+        const slice = extractDocumentSlice(get())
+        void checkpoint(slice, slice.settings.eventName + ' · before ' + command.type.toLowerCase().replaceAll('_',' '))
+          .catch(()=>useEditorStore.setState({saveStatus:'error',saveError:'unknown'}))
+      }
       set(state => {
+        state.placementWarning = warning
         if (command.type === 'RENUMBER' && command.startTableId !== undefined) {
           const scope = command.scope
           const scopeId = command.scopeId
@@ -379,6 +434,15 @@ export const useEditorStore = create<EditorState>()(
         const previousNumbers = new Map(Object.values(state.tables).map(table => [table.id, numberingFields(table)]))
         // Apply the command to document state
         applyCommand(state, command)
+        if (command.type === 'REMOVE_VENDORS') {
+          state.activeVendorId = null
+          state.reviewingVendor = false
+          state.hoveredVendorId = null
+        }
+        if (command.type === 'UPDATE_SETTINGS' && ('defaultTableWidth' in command.next || 'defaultTableHeight' in command.next || 'defaultTableShape' in command.next)) {
+          state.tableBuilderConfig = null
+          state.rowBuilderConfig = null
+        }
         const appliedNumbers = new Map(Object.values(state.tables).map(table => [table.id, numberingFields(table)]))
         const renumber = [
           'PLACE_TABLE', 'PLACE_TABLES', 'MOVE_TABLES', 'RESIZE_TABLE', 'ROTATE_TABLES', 'DELETE_TABLES',
@@ -410,6 +474,7 @@ export const useEditorStore = create<EditorState>()(
         if (past.length > state.history.maxSize) past.shift()
         future.length = 0  // always clear future on new action
       })
+      return true
     },
 
     undo() {
@@ -420,7 +485,13 @@ export const useEditorStore = create<EditorState>()(
         if (past.length === 0) return
         const command = past[past.length - 1]
 
+        state.placementWarning = null
         reverseCommand(state, command)
+        if (command.type === 'APPLY_IMPORT') {
+          state.activeVendorId = null
+          state.reviewingVendor = false
+          state.hoveredVendorId = null
+        }
         for (const change of command.autoNumberingChanges ?? []) {
           const table = state.tables[change.tableId]
           if (table) Object.assign(table, change.prev)
@@ -432,7 +503,11 @@ export const useEditorStore = create<EditorState>()(
     },
 
     redo() {
+      const next = get().history.future.at(-1)
+      let warning: string | null = null
+      if (!next || !approvePlacement(get(), next, message => { warning = message })) return
       set(state => {
+        state.placementWarning = warning
         const past   = state.history.past   as unknown as LayoutCommand[]
         const future = state.history.future as unknown as LayoutCommand[]
 
@@ -440,6 +515,11 @@ export const useEditorStore = create<EditorState>()(
         const command = future[future.length - 1]
 
         applyCommand(state, command)
+        if (command.type === 'REMOVE_VENDORS') {
+          state.activeVendorId = null
+          state.reviewingVendor = false
+          state.hoveredVendorId = null
+        }
         for (const change of command.autoNumberingChanges ?? []) {
           const table = state.tables[change.tableId]
           if (table) Object.assign(table, change.next)
@@ -492,9 +572,58 @@ export const useEditorStore = create<EditorState>()(
 
     // ── Tool actions ───────────────────────────────────────────────────────
 
+    setWorkspaceTab(tab) {
+      set(state => {
+        stopInteraction(state)
+        state.workspaceTab = tab
+        state.workspacePanel = initialPanels[tab]
+      })
+    },
+
+    setWorkspacePanel(panel) {
+      set(state => {
+        // Toggling the roster keeps the same vendor on the full-width map.
+        const togglingRoster = (panel === 'roster' && state.activeVendorId) ||
+          (panel === null && state.workspacePanel === 'roster')
+        if (!togglingRoster) stopInteraction(state)
+        state.hoveredVendorId = null
+        state.workspacePanel = panel
+      })
+    },
+
     setActiveTool(tool) {
       set(state => {
+        const doorConfig = state.doorPlacementConfig
+        stopInteraction(state)
         state.activeTool = tool
+        if (tool === 'box-select-vendors') {
+          state.workspaceTab = 'vendors'
+          state.workspacePanel = null
+          state.selectedIds = new Set()
+        } else if (tool === 'place-table' || tool === 'place-row' || tool === 'measure') {
+          state.workspaceTab = 'tables'
+          state.workspacePanel = tool === 'measure' ? 'measure' : null
+        } else if (tool === 'place-door') {
+          state.workspaceTab = 'venue'
+          state.workspacePanel = 'doors'
+          state.doorPlacementConfig = doorConfig
+        } else if (tool === 'split-room' || tool.startsWith('draw-room')) {
+          state.workspaceTab = 'venue'
+          state.workspacePanel = 'room'
+        } else if (state.workspacePanel === 'measure' || state.workspacePanel === 'edit') {
+          state.workspacePanel = null
+        }
+      })
+    },
+
+    setRepeatPlacement(repeat) {
+      set(state => { state.repeatPlacement = repeat })
+    },
+
+    finishPlacement(ids) {
+      set(state => {
+        state.selectedIds = new Set(ids)
+        if (!state.repeatPlacement) state.activeTool = 'select'
       })
     },
 
@@ -510,6 +639,16 @@ export const useEditorStore = create<EditorState>()(
       })
     },
 
+    toggleRoomLock() {
+      const { settings, dispatch } = get()
+      dispatch({
+        type: 'UPDATE_SETTINGS',
+        prev: { roomLocked: settings.roomLocked },
+        next: { roomLocked: !settings.roomLocked },
+        timestamp: Date.now(),
+      })
+    },
+
     setGridVisible(visible) {
       set(state => {
         state.gridVisible = visible
@@ -520,9 +659,8 @@ export const useEditorStore = create<EditorState>()(
       set(state => {
         state.showMode = visible
         if (visible) {
-          state.activeTool = 'select'
-          state.activeVendorId = null
-          state.hoveredVendorId = null
+          stopInteraction(state)
+          state.workspacePanel = null
         } else {
           state.showCaseHighlights = false
           state.showSectionColors = false
@@ -593,34 +731,78 @@ export const useEditorStore = create<EditorState>()(
     // ── Vendor roster actions ──────────────────────────────────────────────
 
     addVendor(vendor) {
-      set(state => { state.vendors[vendor.id] = vendor })
+      set(state => {
+        if (state.vendors[vendor.id]) return
+        state.vendors[vendor.id] = vendor
+        state.history = { ...state.history, future: [] }
+      })
     },
 
     updateVendor(id, updates) {
+      const current = get()
+      const vendor = current.vendors[id]
+      if (!vendor) return
+      if ((vendor.locked || vendor.premiumTables) && (updates.premium !== undefined || updates.tablesNeeded !== undefined)) return
+      if (updates.cases !== undefined && updates.cases < (vendor.casesOut ?? 0)) return
+      if (updates.premium !== undefined && updates.premium !== vendor.premium) {
+        const mismatches = Object.values(current.vendorAssignments)
+          .filter(a => a.vendorId === id && current.tables[a.tableId]?.premium !== updates.premium)
+          .map(a => current.tables[a.tableId]?.label)
+        if (mismatches.length && (typeof window === 'undefined' || !window.confirm(
+          'Changing the tier for ' + vendor.name + ' will leave mismatched tables ' + mismatches.join(', ') + '. Continue?'))) return
+        if (/^(standard|premium)$/i.test(vendor.category ?? '')) {
+          updates = { ...updates, category: updates.premium ? 'Premium' : 'Standard' }
+        }
+      }
       set(state => {
         const v = state.vendors[id]
         if (v) {
+          state.history = { ...state.history, future: [] }
           safeAssignDefined(v, updates)
+          if (updates.category !== undefined || updates.paymentStatus !== undefined) {
+            for (const a of Object.values(state.vendorAssignments)) if (a.vendorId === id) {
+              a.vendorCategory = v.category
+              a.paymentStatus = v.paymentStatus
+            }
+          }
         }
       })
+    },
+
+    clearSelectedVendorAssignments() {
+      const state = get()
+      if (state.activeTool !== 'box-select-vendors' || state.showMode) return false
+      const assignments = Object.values(state.vendorAssignments).filter(a =>
+        state.selectedIds.has(a.tableId) && state.tables[a.tableId] && !state.vendors[a.vendorId]?.locked)
+      if (!assignments.length) return false
+      const applied = state.dispatch({ type: 'CLEAR_VENDOR_ASSIGNMENTS', assignments, timestamp: Date.now() })
+      if (applied) state.clearSelected()
+      return applied
     },
 
     removeVendor(id) {
-      set(state => {
-        delete state.vendors[id]
-        // Also clear any assignments for this vendor (by vendorId, not name)
-        for (const [aid, a] of Object.entries(state.vendorAssignments)) {
-          if (a.vendorId === id) {
-            delete state.vendorAssignments[aid]
-          }
-        }
-        if (state.activeVendorId === id) state.activeVendorId = null
-        if (state.hoveredVendorId === id) state.hoveredVendorId = null
+      const { vendors, vendorAssignments, dispatch } = get()
+      if (!vendors[id]) return
+      dispatch({
+        type: 'REMOVE_VENDORS', vendors: [vendors[id]], timestamp: Date.now(),
+        assignments: Object.values(vendorAssignments).filter(a => a.vendorId === id),
       })
     },
 
-    setActiveVendor(id) {
-      set(state => { state.activeVendorId = id })
+    setActiveVendor(id, mode = 'auto') {
+      set(state => {
+        if (id) {
+          stopInteraction(state)
+          state.workspaceTab = 'vendors'
+        }
+        state.placementWarning = null
+        state.activeVendorId = id
+        const vendor = id && state.vendors[id]
+        const count = vendor ? Object.values(state.vendorAssignments).filter(a => a.vendorId === id && state.tables[a.tableId]).length : 0
+        // Decide on roster selection, not on each placement. Keep an ongoing assignment session intact.
+        state.reviewingVendor = !!vendor && (vendor.locked === true ||
+          (count > 0 && (mode === 'review' || (mode === 'auto' && count >= vendor.tablesNeeded))))
+      })
     },
 
     setHoveredVendor(id) {
@@ -657,171 +839,109 @@ export const useEditorStore = create<EditorState>()(
 
     // ── CSV Import actions ────────────────────────────────────────────────
 
-    startImportSession(csvText) {
+    startImportSession(source, mapping) {
       const state = get()
-      const parsed = csvImportModule.parseCSV(csvText)
-      const detected = csvImportModule.detectColumns(parsed.headers)
-      const existingTables = Object.values(state.tables)
-      const existingAssignments = Object.values(state.vendorAssignments)
+      const parsed = typeof source === 'string' ? csvImportModule.parseCSV(source) : source
+      if (parsed.parseErrors.length || !parsed.rowCount) {
+        state.cancelImport()
+        return
+      }
       const session = csvImportModule.buildSession(
-        parsed,
-        detected.fieldMapping,
-        existingTables,
-        existingAssignments,
-        DRAFT_LAYOUT_ID,
-        'user' as UserId,
-        createImportSessionId(),
+        parsed, mapping ?? csvImportModule.detectColumns(parsed.headers).fieldMapping,
+        Object.values(state.tables), Object.values(state.vendorAssignments),
+        DRAFT_LAYOUT_ID, 'user' as UserId, createImportSessionId(), Object.values(state.vendors),
       )
       set(s => { s.importSession = session })
     },
 
     updateImportMapping(mapping) {
-      const state = get()
-      if (!state.importSession) return
-      const existingTables = Object.values(state.tables)
-      const existingAssignments = Object.values(state.vendorAssignments)
-      // Rebuild session from the already-stored raw rows with the new mapping
-      const rawRows = state.importSession.rows.map(r => r.rawData)
-      const headers = rawRows.length > 0 ? Object.keys(rawRows[0]) : []
-      const newSession = csvImportModule.buildSession(
-        { headers, rows: rawRows, rowCount: rawRows.length, parseErrors: [] },
-        mapping,
-        existingTables,
-        existingAssignments,
-        state.importSession.layoutId,
-        state.importSession.createdBy,
-        state.importSession.id,
-      )
-      set(s => { s.importSession = newSession })
+      const session = get().importSession
+      if (!session) return
+      const rows = session.rows.map(r => r.rawData)
+      get().startImportSession({ headers: Object.keys(rows[0] ?? {}), rows, rowCount: rows.length, parseErrors: [],
+        registrationTimes: session.rows.map(r => r.mapped.registeredAt),
+          orderFingerprints: session.rows.map(r => r.mapped.orderFingerprint),
+        additionalOrderFingerprints: session.rows.map(r => r.mapped.additionalOrderFingerprints) }, mapping)
     },
 
     resolveImportConflict(rowIndex, resolution) {
       set(s => {
         if (!s.importSession) return
-        const row = s.importSession.rows.find(r => r.rowIndex === rowIndex)
-        if (row?.conflict) {
-          row.conflict.resolution = resolution
-          row.status = resolution === 'skip' ? 'skipped' : 'conflict'
-        }
+        const row = s.importSession.rows[rowIndex]
+        if (!row?.conflict || (resolution !== 'skip' && !canCreateUnplaced(row.conflict))) return
+        row.conflict.resolution = resolution
+        row.status = resolution === 'skip' ? 'skipped' : 'conflict'
         s.importSession.conflictSummary = csvImportModule.recomputeSummary(s.importSession.rows)
       })
     },
 
-    applyImport() {
+    changeBooking(before,after) {
+      return get().dispatch({type:'APPLY_IMPORT',timestamp:Date.now(),importSessionId:createImportSessionId(),
+        createdVendors:[],createdAssignments:[],changes:[{before,after}]})
+    },
+
+    applyImport(changes = []) {
       const state = get()
-      if (!state.importSession) return
-      if (!csvImportModule.isReadyToApply(state.importSession)) return
+      const session = state.importSession
+      if (!session || session.rows.every(row => row.status === 'skipped')) {
+        if (!changes.length || !state.dispatch({type:'APPLY_IMPORT',timestamp:Date.now(),importSessionId:createImportSessionId(),
+          createdVendors:[],createdAssignments:[],changes})) return false
+        state.cancelImport()
+        return true
+      }
+      if (!csvImportModule.isReadyToApply(session)) return false
 
-      const tablesByLabel = new Map(
-        Object.values(state.tables).map(t => [t.label.toLowerCase().trim(), t]),
+      // Verify the entire preview again against the current document before any writes.
+      const rows = session.rows.map(r => r.rawData)
+      const fresh = csvImportModule.buildSession(
+        { headers: Object.keys(rows[0]), rows, rowCount: rows.length, parseErrors: [],
+          premiumCounts: session.rows.map(r=>r.mapped.premiumTables),
+          registrationTimes: session.rows.map(r => r.mapped.registeredAt),
+          orderFingerprints: session.rows.map(r => r.mapped.orderFingerprint),
+          additionalOrderFingerprints: session.rows.map(r => r.mapped.additionalOrderFingerprints) },
+        session.fieldMapping, Object.values(state.tables), Object.values(state.vendorAssignments),
+        session.layoutId, session.createdBy, session.id, Object.values(state.vendors),
       )
-      // Build once — avoids O(n²) .find() per row
-      const assignmentByTableId = new Map(
-        Object.values(state.vendorAssignments).map(a => [a.tableId, a]),
-      )
-      const vendorIdByEmail = new Map(
-        Object.values(state.vendors)
-          .filter(v => v.email?.trim())
-          .map(v => [v.email!.trim().toLowerCase(), v.id]),
-      )
-
       const createdVendors: Vendor[] = []
       const createdAssignments: VendorAssignment[] = []
-      const replacedAssignments: VendorAssignment[] = []
-      const createdVendorByKey = new Map<string, Vendor>()
-      const existingVendorTableDeltas = new Map<Vendor['id'], number>()
-
-      for (const row of state.importSession.rows) {
-        const willApply =
-          row.status === 'valid' ||
-          (
-            row.status === 'conflict' &&
-            (row.conflict?.resolution === 'overwrite' || row.conflict?.resolution === 'create-unplaced')
-          )
-        if (!willApply) continue
-
-        const normalizedEmail = row.mapped.email?.trim().toLowerCase() || null
-        const vendorKey = normalizedEmail ? `email:${normalizedEmail}` : `row:${row.rowIndex}`
-        const tableNumbers = expandTableNumbers(row.mapped.tableNumber)
-        const importedTableCount = Math.max(
-          1,
-          tableNumbers.length > 0 ? tableNumbers.length : (row.mapped.quantity || 1),
-        )
-
-        let vendorId: Vendor['id']
-        let createdVendor = createdVendorByKey.get(vendorKey)
-
-        if (createdVendor) {
-          createdVendor.tablesNeeded += importedTableCount
-          if (!createdVendor.notes && row.mapped.notes) createdVendor.notes = row.mapped.notes
-          if (!createdVendor.category && row.mapped.vendorCategory) createdVendor.category = row.mapped.vendorCategory
-          if (!createdVendor.tableSize && row.mapped.tableSize) createdVendor.tableSize = row.mapped.tableSize
-          if (!createdVendor.inventory && row.mapped.inventory) createdVendor.inventory = row.mapped.inventory
-          if (createdVendor.paymentStatus === 'unknown' && row.mapped.paymentStatus) {
-            createdVendor.paymentStatus = row.mapped.paymentStatus as Vendor['paymentStatus']
-          }
-          createdVendor.premium ||= (row.mapped.vendorCategory ?? '').toLowerCase() === 'premium'
-          vendorId = createdVendor.id
-        } else if (normalizedEmail && vendorIdByEmail.has(normalizedEmail)) {
-          vendorId = vendorIdByEmail.get(normalizedEmail)!
-          existingVendorTableDeltas.set(vendorId, (existingVendorTableDeltas.get(vendorId) ?? 0) + importedTableCount)
-        } else {
-          vendorId = createVendorId()
-          createdVendor = {
-            id: vendorId,
-            name: row.mapped.vendorName,
-            firstName: row.mapped.firstName || null,
-            lastName: row.mapped.lastName || null,
-            companyName: row.mapped.companyName ?? null,
-            email: normalizedEmail,
-            tablesNeeded: importedTableCount,
-            tableSize: row.mapped.tableSize ?? null,
-            inventory: row.mapped.inventory ?? null,
-            category: row.mapped.vendorCategory,
-            paymentStatus: (row.mapped.paymentStatus ?? 'unknown') as Vendor['paymentStatus'],
-            notes: row.mapped.notes,
-            premium: (row.mapped.vendorCategory ?? '').toLowerCase() === 'premium',
-            cases: 0,
-          }
-          createdVendors.push(createdVendor)
-          createdVendorByKey.set(vendorKey, createdVendor)
-          if (normalizedEmail) vendorIdByEmail.set(normalizedEmail, vendorId)
+      for (const row of session.rows) {
+        if (row.status === 'skipped') continue
+        const checked = fresh.rows[row.rowIndex]
+        const unplaced = row.conflict?.resolution === 'create-unplaced'
+        if (JSON.stringify(row.mapped) !== JSON.stringify(checked.mapped)
+          || (unplaced ? checked.conflict && !canCreateUnplaced(checked.conflict)
+            : checked.status !== 'valid' || JSON.stringify(checked.targetIds) !== JSON.stringify(row.targetIds))) {
+          set(s => { s.importSession = fresh })
+          return false
         }
-
-        for (const tableNumber of tableNumbers) {
-          const table = tablesByLabel.get(tableNumber.toLowerCase().trim())
-          if (!table) continue
-
-          const existing = assignmentByTableId.get(table.id)
-          if (existing) replacedAssignments.push(existing)
-
-          const newAssignment: VendorAssignment = {
-            id: createAssignmentId(),
-            tableId: table.id,
-            layoutId: DRAFT_LAYOUT_ID,
-            vendorId,
-            vendorName: row.mapped.vendorName,
-            vendorCategory: row.mapped.vendorCategory,
-            colorOverride: row.mapped.color,
-            notes: row.mapped.notes,
-            paymentStatus: (row.mapped.paymentStatus ?? 'unknown') as VendorAssignment['paymentStatus'],
-            importSessionId: state.importSession.id,
-          }
-          createdAssignments.push(newAssignment)
+        const v = checked.mapped
+        const vendor: Vendor = {
+          ...(v.premiumTables ? {premiumTables:v.premiumTables}:{}),
+          ...(v.registeredAt == null ? {} : { registeredAt:v.registeredAt }),
+          ...(v.orderFingerprint ? { orderFingerprint: v.orderFingerprint } : {}),
+          ...(v.additionalOrderFingerprints ? { additionalOrderFingerprints: v.additionalOrderFingerprints } : {}),
+          id: createVendorId(), name: v.vendorName, firstName: v.firstName || null, lastName: v.lastName || null,
+          companyName: v.companyName, email: v.email, tablesNeeded: v.quantity, tableSize: v.tableSize,
+          inventory: v.inventory, category: v.vendorCategory, paymentStatus: (v.paymentStatus ?? 'unknown') as Vendor['paymentStatus'],
+          notes: v.notes, premium: v.vendorCategory?.toLowerCase() === 'premium', cases: 0,
+        }
+        createdVendors.push(vendor)
+        if (unplaced) continue
+        for (const tableId of checked.targetIds ?? []) {
+          createdAssignments.push({
+            id: createAssignmentId(), tableId, layoutId: DRAFT_LAYOUT_ID, vendorId: vendor.id,
+            vendorName: vendor.name, vendorCategory: vendor.category, colorOverride: v.color,
+            notes: vendor.notes, paymentStatus: vendor.paymentStatus, importSessionId: session.id,
+          })
         }
       }
-
-      get().dispatch({
-        type: 'APPLY_IMPORT',
-        timestamp: Date.now(),
-        importSessionId: state.importSession.id,
-        createdVendors,
-        replacedAssignments,
-        createdAssignments,
-        vendorTableCountDeltas: Array.from(existingVendorTableDeltas, ([vendorId, delta]) => ({ vendorId, delta })),
-      })
-
-      set(s => { s.importSession = null })
+      if (!createdVendors.length) return false
+      if (!state.dispatch({
+        type: 'APPLY_IMPORT', timestamp: Date.now(), importSessionId: session.id,
+        createdVendors, createdAssignments, changes,
+      })) return false
+      state.cancelImport()
+      return true
     },
 
     cancelImport() {
@@ -829,14 +949,15 @@ export const useEditorStore = create<EditorState>()(
     },
 
     clearVendors() {
-      set(state => {
-        state.vendors = {}
-        state.vendorAssignments = {}
-        state.activeVendorId = null
+      const { vendors, vendorAssignments, dispatch } = get()
+      dispatch({
+        type: 'REMOVE_VENDORS', vendors: Object.values(vendors), timestamp: Date.now(),
+        assignments: Object.values(vendorAssignments),
       })
     },
 
     clearLayout() {
+      get().cancelImport()
       detachActiveLayout()
       const savedAt = new Date().toISOString()
       set(state => {
@@ -855,11 +976,7 @@ export const useEditorStore = create<EditorState>()(
         state.backgroundImages = {}
         state.settings = { ...DEFAULT_SETTINGS, eventName: 'Untitled show' }
         state.selectedIds = new Set()
-        state.activeTool = 'select'
-        state.activeVendorId = null
-        state.hoveredVendorId = null
-        state.selectedDoorId = null
-        state.selectedSegmentId = null
+        resetWorkspace(state)
         state.showMode = false
         state.showCaseHighlights = false
         state.showSectionColors = false
@@ -905,6 +1022,7 @@ export const useEditorStore = create<EditorState>()(
       const hash = createDocumentHash(slice)
       set(draft => {
         draft.documentGeneration++
+        draft.importSession = null
         draft.cloudSaveStatus = 'idle'
         draft.cloudSaveError = null
         draft.settings = slice.settings
@@ -949,7 +1067,9 @@ export const useEditorStore = create<EditorState>()(
     },
 
     async loadLayoutFromFile(file) {
+      const generation = get().documentGeneration
       const text = await file.text()
+      if (generation !== get().documentGeneration) return 'The active show changed. Reopen the backup.'
       let slice: ReturnType<typeof parseFilePayload>
       try {
         slice = parseFilePayload(text)
@@ -1031,11 +1151,7 @@ export const useEditorStore = create<EditorState>()(
         state.activeCloudLayoutName = null
         state.activeCloudLayoutRevision = null
       })
-      void restoreBackgroundImagePayloads(slice).then(restored => {
-        set(state => {
-          state.backgroundImages = restored.backgroundImages
-        })
-      })
+      restoreImages(slice)
       return true
     },
   })),
@@ -1048,8 +1164,53 @@ export const useEditorStore = create<EditorState>()(
 let _saveTimer: ReturnType<typeof setTimeout> | null = null
 let _savedClearTimer: ReturnType<typeof setTimeout> | null = null
 
+// React navigation can reuse this store. Flush the previous draft under its
+// original owner and invalidate pending reads before changing runtime settings.
+export function prepareDraftScope(namespace: string) {
+  if (namespace === getFloorplannerStorageNamespace()) return
+  const state = useEditorStore.getState()
+  if (_saveTimer) {
+    clearTimeout(_saveTimer)
+    _saveTimer = null
+    if (state.hasHydratedFromStorage) saveToLocalStorage(extractDocumentSlice(state))
+  }
+  if (_savedClearTimer) clearTimeout(_savedClearTimer)
+  useEditorStore.setState({
+    ...useEditorStore.getInitialState(), documentGeneration: state.documentGeneration + 1,
+  }, true)
+}
+
+export async function forgetDeviceWorkspace() {
+  const namespace = getFloorplannerStorageNamespace()
+  if (_saveTimer) clearTimeout(_saveTimer)
+  if (_savedClearTimer) clearTimeout(_savedClearTimer)
+  _saveTimer = null
+  _savedClearTimer = null
+  const generation = useEditorStore.getState().documentGeneration
+  const cleared = clearAllLayouts()
+  useEditorStore.setState({
+    ...useEditorStore.getInitialState(), documentGeneration: generation + 1,
+    hasHydratedFromStorage: false,
+  }, true)
+  await Promise.all([
+    cleared,
+    versions('clear'),
+    typeof indexedDB !== 'undefined' ? planDraft('clear-workspace', namespace) : undefined,
+  ])
+}
+
+function restoreImages(slice: DocumentSlice) {
+  const { documentGeneration, backgroundImages } = useEditorStore.getState()
+  void restoreBackgroundImagePayloads(slice).then(restored => {
+    const current = useEditorStore.getState()
+    if (current.documentGeneration !== documentGeneration || current.backgroundImages !== backgroundImages) return
+    useEditorStore.setState({ backgroundImages: restored.backgroundImages })
+  })
+}
+
 useEditorStore.subscribe((state, prev) => {
-  if (state.hasHydratedFromStorage && (state.activeCloudLayoutId !== prev.activeCloudLayoutId || state.activeCloudLayoutRevision !== prev.activeCloudLayoutRevision || state.lastCloudSyncHash !== prev.lastCloudSyncHash)) {
+  if (!state.hasHydratedFromStorage) return
+  if (state.activeCloudLayoutId !== prev.activeCloudLayoutId || state.activeCloudLayoutRevision !== prev.activeCloudLayoutRevision || state.lastCloudSyncHash !== prev.lastCloudSyncHash) {
     writeCloudSaveLink(state.activeCloudLayoutId ? { id: state.activeCloudLayoutId, name: state.activeCloudLayoutName ?? state.settings.eventName, revision: state.activeCloudLayoutRevision, hash: state.lastCloudSyncHash } : null)
   }
   // Only react when document data changes — not when saveStatus/saveError update.
@@ -1071,6 +1232,7 @@ useEditorStore.subscribe((state, prev) => {
   if (_saveTimer) clearTimeout(_saveTimer)
   useEditorStore.setState({ saveStatus: 'saving', saveError: null, currentDocumentHash: nextHash })
   _saveTimer = setTimeout(() => {
+    _saveTimer = null
     const err = saveToLocalStorage(extractDocumentSlice(state))
     if (err) {
       useEditorStore.setState({ saveStatus: 'error', saveError: err })

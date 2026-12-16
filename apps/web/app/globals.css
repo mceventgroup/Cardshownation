@@ -63,6 +63,12 @@
 }
 
 @layer components {
+  /* An opaque modal alone leaves underlying dialogs readable to assistive
+     technology. Hide the editor and its portals while rechecking access. */
+  body:has(> dialog[data-planner-privacy][open]) :not([data-planner-privacy], [data-planner-privacy] *) {
+    visibility: hidden !important;
+  }
+
   .fp-theme-dark {
     background:
       radial-gradient(circle at top, rgba(30, 41, 59, 0.78), rgba(2, 6, 23, 0.96) 42%),
@@ -147,4 +153,24 @@
   .fp-theme-dark canvas {
     background-color: transparent;
   }
+}
+
+/* Keep the cookie preference control accessible below full-screen maps. */
+body:has(.fp-theme-root) > button[aria-controls="cookie-preferences-dialog"] {
+  position: static;
+  margin: 0.75rem;
+}
+
+.fp-theme-dark .fp-options {
+  background: #172b48;
+  color: #e2e8f0;
+}
+
+.fp-theme-dark .fp-options .text-blue-800 {
+  color: #bfdbfe;
+}
+
+.fp-theme-dark [aria-label="Canvas navigation"] button:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: #1d4ed8 !important;
+  color: white !important;
 }

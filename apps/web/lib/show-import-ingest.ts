@@ -1,3 +1,4 @@
+import { readStringArray } from "@/lib/db-json";
 import { Prisma } from "@csn/db";
 import { db } from "@/lib/db";
 import { invalidatePublicDirectory } from "@/lib/public-directory-cache";
@@ -68,10 +69,10 @@ async function getExistingImportedRecords(source: string, externalIds: string[])
   for (const batch of chunkValues(uniqueExternalIds, 250)) {
     const batchRows = await db.$queryRaw<Array<{ externalId: string | null; submissionId: string; reviewedShowId: string | null; status: string }>>(
       Prisma.sql`
-        SELECT "payloadJson"->>'externalId' AS "externalId", "id" AS "submissionId", "reviewedShowId", "status"
-        FROM "ShowSubmission"
-        WHERE "payloadJson"->>'source' = ${source}
-          AND "payloadJson"->>'externalId' IN (${Prisma.join(batch.map((value) => Prisma.sql`${value}`))})
+        SELECT JSON_UNQUOTE(JSON_EXTRACT(payloadJson, '$.externalId')) AS externalId, id AS submissionId, reviewedShowId, status
+        FROM ShowSubmission
+        WHERE JSON_UNQUOTE(JSON_EXTRACT(payloadJson, '$.source')) = ${source}
+          AND JSON_UNQUOTE(JSON_EXTRACT(payloadJson, '$.externalId')) IN (${Prisma.join(batch.map((value) => Prisma.sql`${value}`))})
       `
     );
 
@@ -98,7 +99,7 @@ export function importedPayload(show: ImportedShow, source: string, suppressSour
     state: show.state,
     venueName: show.venueName ?? "",
     venueAddress: show.venueAddress ?? "",
-    categories: show.categories,
+    categories: readStringArray(show.categories),
     isFree: show.isFree,
     admissionPrice: show.admissionPrice ?? "",
     admissionNotes: show.admissionNotes ?? "",
@@ -153,7 +154,7 @@ async function enrichPublishedShow(showId: string, incoming: Record<string, unkn
     tableCount: show.tableCount,
     websiteUrl: show.websiteUrl,
     facebookUrl: show.facebookUrl,
-    categories: show.categories,
+    categories: readStringArray(show.categories),
     isFree: show.isFree,
   } satisfies Record<string, unknown>;
   const { merged, changedFields } = mergePersistableShowDetails(current, incoming);
@@ -179,7 +180,7 @@ async function enrichPublishedShow(showId: string, incoming: Record<string, unkn
       tableCount: Number.isFinite(tableCount) && tableCount > 0 ? tableCount : null,
       websiteUrl: normalizeExternalUrl(readPayloadText(merged, "websiteUrl")),
       facebookUrl: normalizeExternalUrl(readPayloadText(merged, "facebookUrl")),
-      categories: Array.isArray(merged.categories) ? merged.categories.filter((value): value is string => typeof value === "string") : show.categories,
+      categories: Array.isArray(merged.categories) ? merged.categories.filter((value): value is string => typeof value === "string") : readStringArray(show.categories),
       isFree: merged.isFree === true,
       ...(venueId ? { venueId } : {}),
     },

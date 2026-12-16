@@ -7,9 +7,11 @@ async function open(page: Page) {
   await expect.poll(async () => await cookie.isVisible() || await start.isVisible() || await page.getByRole('button', { name: 'Project', exact: true }).isVisible()).toBe(true)
   if (await cookie.isVisible()) await cookie.click()
   await start.click()
-  await page.getByRole('button', { name: 'Space', exact: true }).click()
+  await page.getByRole('button', { name: 'Venue', exact: true }).click()
   await page.getByRole('button', { name: 'Plan', exact: true }).click()
   await page.getByRole('button', { name: 'Import building drawing', exact: true }).click()
+  // Wait for the draft check before choosing a new file, as the user would.
+  await expect(page.getByRole('button', { name: 'Choose drawing' })).toBeEnabled()
 }
 
 async function backup(page: Page) {
@@ -58,7 +60,7 @@ test('recovers a review draft and saves rooms, checked scale, round pillars and 
   await expect(dialog.getByText('Review draft saved on this device.')).toBeVisible()
   await page.reload()
   await page.getByRole('button', { name: 'Start Editing' }).click()
-  await page.getByRole('button', { name: 'Space', exact: true }).click()
+  await page.getByRole('button', { name: 'Venue', exact: true }).click()
   await page.getByRole('button', { name: 'Plan', exact: true }).click()
   await page.getByRole('button', { name: 'Import building drawing', exact: true }).click()
   await page.getByRole('button', { name: 'Resume review' }).click()
@@ -110,7 +112,7 @@ test('image import detects only structures, requires scale, and preserves editab
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await page.reload()
   await page.getByRole('button', { name: 'Start Editing' }).click()
-  await page.getByRole('button', { name: 'Space', exact: true }).click()
+  await page.getByRole('button', { name: 'Venue', exact: true }).click()
   await page.getByRole('button', { name: 'Plan', exact: true }).click()
   await page.getByRole('button', { name: 'Edit walls, pillars & scale' }).click()
   await expect(page.getByText(/4 walls · 1 pillars · Scale confirmed/)).toBeVisible()

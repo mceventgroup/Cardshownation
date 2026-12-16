@@ -1,5 +1,4 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { randomUUID } from "node:crypto";
 import { OAuth2Client } from "google-auth-library";
 import { Prisma } from "@csn/db";
 import { db } from "@/lib/db";
@@ -37,13 +36,6 @@ type GoogleAuthConfig = {
   clientId: string;
   clientSecret: string;
   redirectUri: string;
-};
-
-type GoogleUserRow = {
-  email: string;
-  emailVerifiedAt: Date | null;
-  id: string;
-  role: "FAN" | "MODERATOR" | "ORGANIZER" | "ADMIN";
 };
 
 export class GoogleSignInError extends Error {
@@ -110,6 +102,7 @@ export function verifyGoogleOAuthState(cookieValue: string | undefined, secret: 
       return null;
     }
 
+    payload.from = sanitizeLocalRedirectTarget(payload.from, "/account");
     return payload as GoogleOAuthState;
   } catch {
     return null;
@@ -220,56 +213,33 @@ export function canLinkGoogleEmail(
   return isGoogleAuthoritativeForEmail(claims) || cardShowNationEmailVerified;
 }
 
-async function findUserByGoogleSubject(subject: string) {
-  const rows = await db.$queryRaw<GoogleUserRow[]>(Prisma.sql`
-    SELECT u.id, u.email, u.role, u."emailVerifiedAt"
-    FROM "AuthIdentity" identity
-    INNER JOIN "User" u ON u.id = identity."userId"
-    WHERE identity.provider = ${GOOGLE_PROVIDER}
-      AND identity."providerSubject" = ${subject}
-    LIMIT 1
-  `);
-  return rows[0] ?? null;
-}
+const googleUserSelect = { id: true, email: true, role: true, emailVerifiedAt: true } as const;
 
-export async function signInWithGoogleIdentity(claims: GoogleIdentityClaims) {
-  if (!claims.subject || !claims.email || !claims.emailVerified) {
-    throw new GoogleSignInError("invalid-identity", "Google returned an incomplete identity.");
-  }
-
-  const linkedUser = await findUserByGoogleSubject(claims.subject);
-  if (linkedUser) {
-    if (linkedUser.role !== "FAN") {
-      throw new GoogleSignInError("account-conflict", "This Google identity is not linked to a member account.");
+async function applyGoogleIdentity(claims: GoogleIdentityClaims) {
+  return db.$transaction(async (tx) => {
+    const now = new Date();
+    const identity = await tx.authIdentity.findUnique({
+      where: { provider_providerSubject: { provider: GOOGLE_PROVIDER, providerSubject: claims.subject } },
+      select: { id: true, user: { select: googleUserSelect } },
+    });
+    if (identity) {
+      if (identity.user.role !== "FAN") {
+        throw new GoogleSignInError("account-conflict", "This Google identity is not linked to a member account.");
+      }
+      await tx.authIdentity.update({
+        where: { id: identity.id },
+        data: { providerEmail: claims.email, lastUsedAt: now },
+      });
+      return { user: identity.user, action: null };
     }
 
-    await db.$executeRaw(Prisma.sql`
-      UPDATE "AuthIdentity"
-      SET "providerEmail" = ${claims.email},
-          "lastUsedAt" = NOW(),
-          "updatedAt" = NOW()
-      WHERE provider = ${GOOGLE_PROVIDER}
-        AND "providerSubject" = ${claims.subject}
-    `);
-    return linkedUser;
-  }
-
-  const result = await db.$transaction(async (tx) => {
-    const existingRows = await tx.$queryRaw<GoogleUserRow[]>(Prisma.sql`
-      SELECT id, email, role, "emailVerifiedAt"
-      FROM "User"
-      WHERE email = ${claims.email}
-      LIMIT 1
-    `);
-    const existing = existingRows[0] ?? null;
-
+    const existing = await tx.user.findUnique({ where: { email: claims.email }, select: googleUserSelect });
     if (existing && existing.role !== "FAN") {
       throw new GoogleSignInError(
         "account-conflict",
         "That email belongs to a promoter, moderator, or admin account. Use its existing sign-in method.",
       );
     }
-
     if (!canLinkGoogleEmail(claims, Boolean(existing?.emailVerifiedAt))) {
       throw new GoogleSignInError(
         "email-not-authoritative",
@@ -277,57 +247,54 @@ export async function signInWithGoogleIdentity(claims: GoogleIdentityClaims) {
       );
     }
 
-    const userId = existing?.id ?? randomUUID();
-    if (!existing) {
-      await tx.$executeRaw(Prisma.sql`
-        INSERT INTO "User" (
-          id, name, email, "passwordHash", "sessionVersion", role,
-          "emailVerifiedAt", "createdAt", "updatedAt"
-        )
-        VALUES (
-          ${userId}, ${claims.name ?? null}, ${claims.email}, NULL, 1,
-          'FAN'::"UserRole", NOW(), NOW(), NOW()
-        )
-      `);
-    } else if (!existing.emailVerifiedAt) {
-      await tx.$executeRaw(Prisma.sql`
-        UPDATE "User"
-        SET "emailVerifiedAt" = NOW(),
-            name = COALESCE(name, ${claims.name ?? null}),
-            "updatedAt" = NOW()
-        WHERE id = ${userId}
-      `);
-      await tx.$executeRaw(Prisma.sql`
-        DELETE FROM "EmailVerificationToken"
-        WHERE "userId" = ${userId}
-      `);
+    const user = existing ?? await tx.user.create({
+      data: { email: claims.email, name: claims.name, emailVerifiedAt: now },
+      select: googleUserSelect,
+    });
+    if (!user.emailVerifiedAt) {
+      await tx.user.update({ where: { id: user.id }, data: { emailVerifiedAt: now } });
+      if (claims.name) {
+        await tx.user.updateMany({ where: { id: user.id, name: null }, data: { name: claims.name } });
+      }
+      await tx.emailVerificationToken.deleteMany({ where: { userId: user.id } });
     }
-
-    await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "AuthIdentity" (
-        id, "userId", provider, "providerSubject", "providerEmail",
-        "createdAt", "updatedAt", "lastUsedAt"
-      )
-      VALUES (
-        ${randomUUID()}, ${userId}, ${GOOGLE_PROVIDER}, ${claims.subject},
-        ${claims.email}, NOW(), NOW(), NOW()
-      )
-    `);
-
+    await tx.authIdentity.create({
+      data: { userId: user.id, provider: GOOGLE_PROVIDER, providerSubject: claims.subject, providerEmail: claims.email, lastUsedAt: now },
+    });
     return {
-      email: claims.email,
-      emailVerifiedAt: existing?.emailVerifiedAt ?? new Date(),
-      id: userId,
-      role: "FAN" as const,
-      created: !existing,
+      user: { ...user, emailVerifiedAt: user.emailVerifiedAt ?? now },
+      action: existing ? "auth.google.account_linked" : "auth.google.account_created",
     };
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
+
+export async function signInWithGoogleIdentity(claims: GoogleIdentityClaims) {
+  if (!claims.subject || !claims.email || !claims.emailVerified) {
+    throw new GoogleSignInError("invalid-identity", "Google returned an incomplete identity.");
+  }
+
+  let outcome;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      outcome = await applyGoogleIdentity(claims);
+      break;
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || !["P2002", "P2034"].includes(error.code)) throw error;
+      if (attempt < 2) continue;
+      if (error.code === "P2002") {
+        throw new GoogleSignInError("account-conflict", "This member account is already linked to another Google identity.");
+      }
+      throw error;
+    }
+  }
+  const { user: result, action } = outcome;
+  if (!action) return result;
 
   try {
     await writeAuditLog({
       actorId: result.id,
       actorRole: "FAN",
-      action: result.created ? "auth.google.account_created" : "auth.google.account_linked",
+      action,
       targetType: "User",
       targetId: result.id,
       details: { email: result.email },

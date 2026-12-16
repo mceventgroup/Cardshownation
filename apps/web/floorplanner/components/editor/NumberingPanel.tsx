@@ -46,6 +46,7 @@ export default function NumberingPanel() {
   const fieldClassName =
     'bg-white border border-gray-300 text-slate-900 placeholder:text-slate-400 rounded'
   const tables      = useEditorStore(selectTables)
+  const locked = useEditorStore(s => s.settings.numberingLocked)
   const selectedIds = useEditorStore(selectSelectedIds)
   const rows        = useEditorStore(selectRows)
   const sections    = useEditorStore(selectSections)
@@ -57,7 +58,7 @@ export default function NumberingPanel() {
   const [startNumber, setStartNumber] = useState(1)
   const [padToDigits, setPadToDigits] = useState(0)
   const [direction, setDirection]   = useState<'ltr' | 'rtl'>('ltr')
-  const [scope, setScope]           = useState<Scope>('selected')
+  const [scope, setScope]           = useState<Scope>(selectedIds.size ? 'selected' : 'all')
 
   // Detect if selected tables share a row or section
   const selectedTables = useMemo(() =>
@@ -243,10 +244,10 @@ export default function NumberingPanel() {
           </span>
         </div>
 
-        {/* Apply */}
+        {locked && <p className="text-xs text-amber-800">Table numbers are locked. Unlock them in Venue → Zones to renumber.</p>}
         <button
           onClick={handleApply}
-          disabled={targetTables.length === 0}
+          disabled={locked || targetTables.length === 0}
           className="w-full px-3 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white font-medium rounded-md text-sm transition-colors"
         >
           Apply to {targetTables.length} table{targetTables.length !== 1 ? 's' : ''}

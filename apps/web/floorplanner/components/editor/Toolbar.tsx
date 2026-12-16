@@ -5,6 +5,10 @@ import { useEditorStore, selectCanUndo, selectCanRedo, selectSelectedIds, select
 import type { TableId } from '@floorplanner/domain/types'
 import { getPendingChangesMessage, hasPendingEditorChanges } from '@floorplanner/lib/editor-save-state'
 import { keepCurrentDeviceShow, saveCurrentShow } from '@floorplanner/lib/save-show'
+import Link from 'next/link'
+import { ArrowLeft, ChevronDown, Ellipsis, Printer, Redo2, Undo2 } from 'lucide-react'
+import type { FloorplanEditorPageProps } from '@/app/floorplanner/editor-page'
+import { WorkspaceTabs, WorkspaceTools } from './WorkspaceTools'
 import ImportModal from './ImportModal'
 import ExportModal from './ExportModal'
 import LayoutManagerModal from './LayoutManagerModal'
@@ -17,13 +21,10 @@ const OPEN_VENDOR_IMPORT_EVENT = 'floorplanner:open-vendor-import'
 interface ToolbarProps {
   theme: 'light' | 'dark'
   onToggleTheme: () => void
-  onToggleSidebar: () => void
-  sidebarOpen: boolean
-  mapFocused: boolean
-  onToggleFocus: () => void
+  navigation?: FloorplanEditorPageProps['navigation']
 }
 
-export default function Toolbar({ theme, onToggleTheme, onToggleSidebar, sidebarOpen, mapFocused, onToggleFocus }: ToolbarProps) {
+export default function Toolbar({ theme, onToggleTheme, navigation }: ToolbarProps) {
   const cloudSaveStatus = useEditorStore(s => s.cloudSaveStatus)
   const cloudSaveError = useEditorStore(s => s.cloudSaveError)
   const canUndo = useEditorStore(selectCanUndo)
@@ -225,172 +226,108 @@ export default function Toolbar({ theme, onToggleTheme, onToggleSidebar, sidebar
   }, [allSelectedPremium, dispatch, selectedTableIds, tables])
 
   return (
-    <div ref={toolbarRef} className="relative z-30 shrink-0">
-      <div className="border-b border-slate-200 bg-white/95 px-3 py-2 shadow-sm backdrop-blur">
-        <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap">
-          <button
-            onClick={onToggleSidebar}
-            aria-label={sidebarOpen ? 'Close floor planner tools' : 'Open floor planner tools'}
-            aria-expanded={sidebarOpen}
-            className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 md:hidden"
-          >
-            Tools
-          </button>
-          <button onClick={onToggleFocus} aria-pressed={mapFocused} className="hidden shrink-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 md:block">{mapFocused ? 'Show tools' : 'Focus map'}</button>
-          <button onClick={openBrowserLayouts} disabled={savingShow} className="shrink-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40">Open shows</button>
-          <button
-            disabled={savingShow}
-            onClick={() => toggleMenu('project')}
-            aria-haspopup="menu"
+    <div className="sticky top-0 z-30 shrink-0">
+      <div ref={toolbarRef} className="relative z-30 shrink-0">
+        <div onClick={e => {
+          if (!(e.target as Element).closest('[aria-haspopup="menu"]')) setOpenMenu(null)
+        }} className="flex flex-wrap items-center gap-x-1 bg-slate-950 px-2 text-white md:flex-nowrap lg:gap-x-2 lg:px-3">
+          {navigation && (
+            <Link href={navigation.href} title={navigation.label} aria-label={navigation.label}
+              className="grid h-9 w-8 shrink-0 place-items-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white">
+              <ArrowLeft size={17} />
+            </Link>
+          )}
+          <button disabled={savingShow} onClick={() => toggleMenu('project')} aria-label="Project" aria-haspopup="menu"
             aria-expanded={openMenu === 'project'}
-            className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition-colors ${
-              openMenu === 'project'
-                ? 'border-blue-300 bg-blue-50 text-blue-700'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            Project
-            <svg className={`h-3.5 w-3.5 transition-transform ${openMenu === 'project' ? 'rotate-180' : ''}`} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7">
-              <path d="m4 6 4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            className="my-2 inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-slate-700 px-2 text-xs font-semibold hover:bg-slate-800 aria-expanded:bg-slate-800">
+            Project <ChevronDown size={14} aria-hidden />
           </button>
-
-          <div className="min-w-[210px] flex-1 xl:max-w-xl">
-            <label className="sr-only" htmlFor="floorplanner-title">Floor plan title</label>
-            <input
-              id="floorplanner-title"
-              type="text"
-              value={settings.eventName}
-              onChange={e => updateTitle(e.target.value)}
-              placeholder="Untitled floor plan"
-              className="w-full rounded-xl border border-transparent bg-slate-100 px-3 py-2 text-sm font-medium text-slate-800 outline-none transition focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100"
-            />
-          </div>
-
-          <div className="ml-auto flex items-center gap-1.5">
-            <div className="mr-1 flex items-center rounded-xl border border-slate-200 bg-white p-1">
-              <button
-                onClick={undo}
-                disabled={!canUndo}
-                title="Undo (Ctrl+Z)"
-                aria-label="Undo"
-                className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-30"
-              >
-                <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <path d="M3 7H10a4 4 0 010 8H5" strokeLinecap="round" />
-                  <path d="M3 7L6 4M3 7L6 10" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </button>
-              <button
-                onClick={redo}
-                disabled={!canRedo}
-                title="Redo (Ctrl+Y)"
-                aria-label="Redo"
-                className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-30"
-              >
-                <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <path d="M13 7H6a4 4 0 000 8H11" strokeLinecap="round" />
-                  <path d="M13 7L10 4M13 7L10 10" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </button>
-            </div>
-
-            <span
-              className={`hidden rounded-lg px-2.5 py-2 text-xs font-medium lg:inline-flex ${
-                saveStatus === 'error'
-                  ? 'bg-red-50 text-red-700'
-                  : hasPendingChanges
-                    ? 'bg-amber-50 text-amber-700'
-                    : 'bg-emerald-50 text-emerald-700'
-              }`}
-            >
+          <label className="min-w-0 flex-1 px-1 md:max-w-60">
+            <span className="sr-only">Floor plan title</span>
+            <input id="floorplanner-title" type="text" value={settings.eventName} onChange={e => updateTitle(e.target.value)}
+              placeholder="Untitled floor plan" title={settings.eventName}
+              className="w-full truncate rounded-md border border-transparent bg-transparent px-1 py-1.5 text-sm font-semibold text-white placeholder:text-slate-400 hover:border-slate-700 focus:border-cyan-400 focus:outline-none" />
+          </label>
+          <WorkspaceTabs onShortcuts={openHelp} />
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5 md:ml-auto">
+            <span role="status" className={`hidden px-2 text-xs xl:inline ${saveStatus === 'error' || cloudSaveStatus === 'error' ? 'text-rose-300' : hasPendingChanges ? 'text-amber-200' : 'text-emerald-300'}`}>
               {saveIndicator}
             </span>
-
-            {hasSelection && (
-              <button
-                onClick={toggleSelectedPremium}
-                title={`Toggle premium for selected tables (P)`}
-                className={`hidden rounded-xl px-3 py-2 text-sm font-medium lg:inline-flex ${
-                  allSelectedPremium
-                    ? 'border border-amber-300 bg-amber-100 text-amber-900 hover:bg-amber-200'
-                    : 'border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                }`}
-              >
-                {allSelectedPremium ? 'Premium On' : 'Mark Premium'}
-              </button>
-            )}
-
-            <button
-              onClick={() => void saveToCloud()}
-              disabled={savingShow}
-              className="rounded-xl bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700"
-            >
+            <button onClick={() => { setOpenMenu(null); void saveToCloud() }} disabled={savingShow} title={saveIndicator}
+              className="h-9 rounded-lg border border-slate-600 px-2 text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 sm:px-3">
               {savingShow ? 'Saving…' : 'Save'}
             </button>
-
-            <button
-              onClick={() => { setShowExport(true); setOpenMenu(null) }}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Print &amp; share
+            <button onClick={() => { setShowExport(true); setOpenMenu(null) }} aria-label="Print & share" title="Print & share"
+              className="flex h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-2 text-xs font-semibold hover:bg-blue-500 sm:px-3">
+              <Printer size={16} aria-hidden /><span className="hidden sm:inline">Print &amp; share</span>
             </button>
-
-<button
-              onClick={() => toggleMenu('more')}
-              aria-label="More floor planner options"
-              aria-haspopup="menu"
-              aria-expanded={openMenu === 'more'}
-              className={`rounded-xl border p-2 transition-colors ${openMenu === 'more' ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'}`}
-            >
-              <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                <circle cx="4" cy="10" r="1.5" /><circle cx="10" cy="10" r="1.5" /><circle cx="16" cy="10" r="1.5" />
-              </svg>
+            <button onClick={() => toggleMenu('more')} aria-label="More floor planner options" aria-haspopup="menu"
+              aria-expanded={openMenu === 'more'} className="grid h-9 w-8 place-items-center rounded-lg hover:bg-slate-800 aria-expanded:bg-slate-800">
+              <Ellipsis size={19} />
             </button>
           </div>
         </div>
-      </div>
-
-      {openMenu === 'project' && (
-        <div role="menu" className="absolute left-3 top-full mt-2 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl">
-          <div className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">Start or open</div>
-          {[
-            ['New show', 'Keep this show and start a fresh plan', handleStartNewLayout],
-            ['Open saved show', 'Browse device and account saves', openBrowserLayouts],
-            ['Open backup file', 'Load a .json floor plan', openFilePicker],
-          ].map(([label, description, action]) => (
-            <button key={label as string} role="menuitem" onClick={action as () => void} className="w-full rounded-xl px-3 py-2 text-left hover:bg-slate-50">
-              <span className="block text-sm font-medium text-slate-800">{label as string}</span>
-              <span className="block text-xs text-slate-500">{description as string}</span>
+        {openMenu === 'project' && (
+          <div role="menu" className="absolute left-2 top-full mt-1 max-h-[70dvh] w-[min(320px,calc(100vw-16px))] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl">
+            {navigation && <div className="break-words px-3 py-2 text-xs text-slate-600">{navigation.detail}</div>}
+            {navigation?.billing && <Link role="menuitem" href="/floorplanner/billing" className="block rounded-xl px-3 py-2 text-sm text-blue-700 hover:bg-blue-50">Manage billing</Link>}
+            <div className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">Start or open</div>
+            {[
+              ['New show', 'Keep this show and start a fresh plan', handleStartNewLayout],
+              ['Open saved show', 'Browse device and account saves', openBrowserLayouts],
+              ['Open backup file', 'Load a .json floor plan', openFilePicker],
+            ].map(([label, description, action]) => (
+              <button key={label as string} role="menuitem" onClick={action as () => void} className="w-full rounded-xl px-3 py-2 text-left hover:bg-slate-50">
+                <span className="block text-sm font-medium text-slate-800">{label as string}</span>
+                <span className="block text-xs text-slate-500">{description as string}</span>
+              </button>
+            ))}
+            <div className="my-2 border-t border-slate-100" />
+            <button role="menuitem" onClick={saveToFile} className="w-full rounded-xl px-3 py-2 text-left hover:bg-slate-50">
+              <span className="block text-sm font-medium text-slate-800">Download backup</span>
+              <span className="block text-xs text-slate-500">Save an editable copy to your computer</span>
             </button>
-          ))}
-          <div className="my-2 border-t border-slate-100" />
-          <button role="menuitem" onClick={saveToFile} className="w-full rounded-xl px-3 py-2 text-left hover:bg-slate-50">
-            <span className="block text-sm font-medium text-slate-800">Download backup</span>
-            <span className="block text-xs text-slate-500">Save an editable copy to your computer</span>
-          </button>
-          <button role="menuitem" onClick={() => { setShowFloorPlanImport(true); setOpenMenu(null) }} className="w-full rounded-xl px-3 py-2 text-left hover:bg-slate-50">
-            <span className="block text-sm font-medium text-slate-800">Import building drawing</span>
-            <span className="block text-xs text-slate-500">Trace over an existing map</span>
-          </button>
-        </div>
-      )}
+            <button role="menuitem" onClick={() => { setShowFloorPlanImport(true); setOpenMenu(null) }} className="w-full rounded-xl px-3 py-2 text-left hover:bg-slate-50">
+              <span className="block text-sm font-medium text-slate-800">Import building drawing</span>
+              <span className="block text-xs text-slate-500">Trace over an existing map</span>
+            </button>
+          </div>
+        )}
 
-      {openMenu === 'more' && (
-        <div role="menu" className="absolute right-3 top-full mt-2 w-64 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl">
-          <button role="menuitem" onClick={() => { setShowMode(true); setOpenMenu(null) }} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-            Presentation view
-          </button>
-          <button role="menuitem" onClick={() => { onToggleTheme(); setOpenMenu(null) }} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-            Appearance
-            <span className="text-xs font-normal text-slate-400">{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
-          </button>
-          <button role="menuitem" onClick={openHelp} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-            Help & shortcuts
-            <kbd className="rounded border border-slate-200 px-1.5 py-0.5 text-xs font-normal text-slate-400">?</kbd>
-          </button>
+        {openMenu === 'more' && (
+          <div role="menu" className="absolute right-2 top-full mt-1 max-h-[70dvh] w-64 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl">
+            <button role="menuitem" onClick={() => { setShowMode(true); setOpenMenu(null) }} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+              Presentation view
+            </button>
+            <button role="menuitem" onClick={() => { onToggleTheme(); setOpenMenu(null) }} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+              Appearance
+              <span className="text-xs font-normal text-slate-400">{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+            </button>
+            <button role="menuitem" onClick={openHelp} className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+              Help & shortcuts
+              <kbd className="rounded border border-slate-200 px-1.5 py-0.5 text-xs font-normal text-slate-400">?</kbd>
+            </button>
+          </div>
+        )}
+
+      </div>
+      <WorkspaceTools historyActions={
+        <div className="ml-auto flex items-center text-slate-700">
+            <button onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo"
+              className="grid h-9 w-8 place-items-center rounded-lg hover:bg-slate-100 disabled:opacity-30">
+              <Undo2 size={16} />
+            </button>
+            <button onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)" aria-label="Redo"
+              className="grid h-9 w-8 place-items-center rounded-lg hover:bg-slate-100 disabled:opacity-30">
+              <Redo2 size={16} />
+            </button>
         </div>
-      )}
+      } selectionActions={hasSelection && (
+        <button onClick={toggleSelectedPremium} aria-pressed={allSelectedPremium} title="Toggle premium for selected tables (P)"
+          className="hidden min-h-9 rounded-lg border border-amber-200 bg-amber-50 sm:block px-2 text-xs font-semibold text-amber-900 hover:bg-amber-100">
+          {allSelectedPremium ? 'Remove premium' : 'Mark premium'}
+        </button>
+      )} />
 
       {showImport && <ImportModal onClose={() => setShowImport(false)} />}
       {showFloorPlanImport && <BackgroundImageModal onClose={() => setShowFloorPlanImport(false)} />}

@@ -1,5 +1,4 @@
 import { randomUUID } from "crypto";
-import { isIP } from "net";
 import { isHostedFlyerAssetUrl, persistFlyerAsset } from "@/lib/flyer-storage";
 import { fetchPublicUrl } from "@/lib/safe-remote-fetch";
 import { normalizeExternalUrl } from "@/lib/url";
@@ -13,68 +12,6 @@ import { slugify } from "@/lib/utils";
 
 const FLYER_BACKGROUND = { r: 248, g: 250, b: 252, alpha: 1 };
 const FLYER_REMOTE_MAX_SIZE_BYTES = 10 * 1024 * 1024;
-const DISALLOWED_FLYER_HOSTNAMES = new Set([
-  "localhost",
-  "metadata.google.internal",
-  "metadata",
-]);
-
-function isPrivateIpv4Address(hostname: string) {
-  const segments = hostname.split(".").map((segment) => Number.parseInt(segment, 10));
-  if (segments.length !== 4 || segments.some((segment) => Number.isNaN(segment))) {
-    return false;
-  }
-
-  const [a, b] = segments;
-
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true;
-
-  return false;
-}
-
-function isPrivateIpv6Address(hostname: string) {
-  const normalized = hostname.toLowerCase();
-
-  if (normalized === "::1") return true;
-  if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true;
-  if (normalized.startsWith("fe80:")) return true;
-  if (normalized.startsWith("::ffff:127.")) return true;
-
-  return false;
-}
-
-function isDisallowedFlyerSourceHost(hostname: string) {
-  const normalized = hostname.toLowerCase();
-
-  if (!normalized) {
-    return true;
-  }
-
-  if (
-    DISALLOWED_FLYER_HOSTNAMES.has(normalized) ||
-    normalized.endsWith(".local") ||
-    normalized.endsWith(".internal")
-  ) {
-    return true;
-  }
-
-  const ipVersion = isIP(normalized);
-  if (ipVersion === 4) {
-    return isPrivateIpv4Address(normalized);
-  }
-
-  if (ipVersion === 6) {
-    return isPrivateIpv6Address(normalized);
-  }
-
-  return false;
-}
-
 function getAppBaseUrl() {
   return (process.env.NEXT_PUBLIC_APP_URL ?? "https://cardshownation.com").replace(/\/$/, "");
 }
@@ -148,11 +85,12 @@ async function persistNormalizedFlyer(showName: string, normalizedBytes: Buffer)
   return persistFlyerAsset(finalName, normalizedBytes);
 }
 
-async function readResponseBytes(response: Response, maxBytes: number) {
+async function readResponseBytes(response: Awaited<ReturnType<typeof fetchPublicUrl>>, maxBytes: number) {
   const contentLength = response.headers.get("content-length");
   if (contentLength) {
     const parsedLength = Number.parseInt(contentLength, 10);
     if (!Number.isNaN(parsedLength) && parsedLength > maxBytes) {
+      await response.body?.cancel();
       throw new Error(`Flyer source file is too large. Keep it under ${Math.floor(maxBytes / (1024 * 1024))} MB.`);
     }
   }
@@ -192,11 +130,6 @@ export async function saveRemoteFlyerImage(showName: string, sourceUrl: string) 
   if (!normalizedSourceUrl) {
     throw new Error("Flyer URL must be a valid http or https image.");
   }
-  const parsedSourceUrl = new URL(normalizedSourceUrl);
-  if (isDisallowedFlyerSourceHost(parsedSourceUrl.hostname)) {
-    throw new Error("Flyer URL host is not allowed.");
-  }
-
   const response = await fetchPublicUrl(normalizedSourceUrl, {
     headers: {
       Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
@@ -204,10 +137,12 @@ export async function saveRemoteFlyerImage(showName: string, sourceUrl: string) 
   }, 10_000);
 
   if (!response.ok) {
+    await response.body?.cancel();
     throw new Error("Could not download the flyer image from that URL.");
   }
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
   if (contentType && !contentType.startsWith("image/")) {
+    await response.body?.cancel();
     throw new Error("Flyer URL must point to an image.");
   }
 

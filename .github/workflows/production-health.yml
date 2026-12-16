@@ -1,11 +1,8 @@
 name: Production health
 on:
   workflow_dispatch:
-  schedule:
-    # Frequent liveness checks do not open database connections.
-    - cron: '17,47 * * * *'
-    # Database readiness once a day; separate from application liveness.
-    - cron: '17 12 * * *'
+  # Uptime Kuma checks the app every 30 minutes and database readiness daily.
+  # Keep manual diagnostics available without scheduling requests from hosted runners.
 permissions:
   contents: read
 concurrency:
@@ -13,22 +10,20 @@ concurrency:
   cancel-in-progress: false
 jobs:
   health:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17,47 * * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
       - run: node scripts/check-production-health.mjs
   database:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 12 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
       - run: node scripts/check-production-health.mjs --database

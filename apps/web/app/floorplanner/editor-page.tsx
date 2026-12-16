@@ -73,7 +73,8 @@ class FloorplannerErrorBoundary extends Component<
   }
 }
 
-type FloorplanEditorPageProps = {
+export type FloorplanEditorPageProps = {
+  navigation?: { href: string; label: string; detail: string; billing?: boolean };
   cloudBasePath: string;
   initialCloudLayout?: {
     id: string;
@@ -87,7 +88,7 @@ type FloorplanEditorPageProps = {
 
 export function FloorplanEditorPage(props: FloorplanEditorPageProps) {
   return (
-    <FloorplannerErrorBoundary>
+    <FloorplannerErrorBoundary key={props.storageNamespace}>
       <EditorShell {...props} />
     </FloorplannerErrorBoundary>
   );

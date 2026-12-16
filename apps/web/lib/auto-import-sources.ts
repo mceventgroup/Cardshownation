@@ -206,7 +206,7 @@ export async function getDatabaseAutoImportSources() {
         city: string | null;
         state: string | null;
         organizerName: string | null;
-        categories: string[];
+        categories: unknown;
         facebookUrl: string | null;
         active: boolean;
       }>>;
@@ -238,7 +238,7 @@ export async function getDatabaseAutoImportSources() {
     city: row.city ?? undefined,
     state: row.state ?? undefined,
     organizerName: row.organizerName ?? undefined,
-    categories: row.categories,
+    categories: normalizeCategories(row.categories),
     facebookUrl: row.facebookUrl ?? undefined,
     active: row.active,
     origin: "database" as const,

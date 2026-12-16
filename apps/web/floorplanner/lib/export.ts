@@ -20,6 +20,7 @@ import { vendorColor } from './defaults'
 import { resolveVendorBuckets, vendorDisplayName } from './vendor-resolution'
 import { compressTableLabels } from './table-ranges'
 import { buildShowInventoryOptions, vendorHasInventory } from './show-inventory'
+import { CATEGORY_MAP_KEY, CATEGORY_STYLES, categoryLegend, categoryMapFill, isCategoryView, selectedCategory, vendorCategories } from './inventory-categories'
 
 function abbreviateAssignedTablePrefix(value: string): string {
   return value
@@ -595,9 +596,10 @@ export function printShowModeSheet(
   )
 
   const selectedInventoryKey = options?.showInventoryKey ?? null
-  const selectedInventoryOption = selectedInventoryKey
-    ? buildShowInventoryOptions(vendors).find(option => option.key === selectedInventoryKey) ?? null
-    : null
+  const activeCategory = selectedCategory(selectedInventoryKey)
+  const selectedInventoryOption = selectedInventoryKey === CATEGORY_MAP_KEY ? { label: 'Category map' }
+    : activeCategory ? CATEGORY_STYLES[activeCategory]
+    : selectedInventoryKey ? buildShowInventoryOptions(vendors).find(option => option.key === selectedInventoryKey) ?? null : null
 
   const rows = resolveVendorBuckets(vendors, assignments)
     .map(bucket => ({
@@ -1075,7 +1077,7 @@ export function buildSVG(
   options: PrintOptions,
   backgroundImages?: Record<string, BackgroundImage>,
 ): ExportDocument {
-  const colorMode = options.colorMode ?? 'color'
+  const colorMode = isCategoryView(options.showInventoryKey) && !options.highlightTableIds ? 'color' : options.colorMode ?? 'color'
   const showInventoryKey = options.showInventoryKey ?? null
   const showSectionColors = Boolean(options.showSectionColors)
   const metadata = getEffectiveMetadata(options)
@@ -1086,6 +1088,12 @@ export function buildSVG(
   const selectedInventoryOption = showInventoryKey
     ? inventoryOptions.find(option => option.key === showInventoryKey) ?? null
     : null
+  const categoryView = !!showInventoryKey && isCategoryView(showInventoryKey) && !options.highlightTableIds
+  const categoryItems = categoryView ? categoryLegend(tables.map(table => ({
+    assigned: byTable.has(table.id), held: !!table.hold,
+    categories: vendorCategories(vendors[byTable.get(table.id)?.vendorId ?? '']),
+  })), showInventoryKey!) : []
+  const categoryLegendHeight = categoryView ? 30 + Math.ceil(categoryItems.length / 3) * 24 : 0
 
   const roomSections = getRoomSections(tables, room, backgroundImages)
   const context = createRenderContext(roomSections, doors)
@@ -1104,7 +1112,7 @@ export function buildSVG(
   const pageHeight = Math.max(
     options.hideHeader ? 200 : 540,
     Math.ceil(HEADER_HEIGHT + context.sourceBounds.height * context.scale + OUTER_PAD + FOOTER_HEIGHT),
-  )
+  ) + categoryLegendHeight
   const orientation = pageWidth >= pageHeight ? 'landscape' : 'portrait'
   const parts: string[] = [
     `<rect width="${pageWidth}" height="${pageHeight}" fill="#ffffff" />`,
@@ -1125,7 +1133,7 @@ export function buildSVG(
         { label: 'Available', fill: colorMode === 'bw' ? '#ffffff' : '#f3f4f6', stroke: '#64748b' },
         { label: 'Premium', fill: colorMode === 'bw' ? '#ffffff' : '#fef3c7', stroke: '#92400e' },
       ]
-  legendItems.forEach((item, index) => {
+  if (!categoryView) legendItems.forEach((item, index) => {
     const x = legendX + index * LEGEND_ITEM_WIDTH
     parts.push(`<rect x="${x}" y="26" width="18" height="18" rx="4" fill="${item.fill}" stroke="${item.stroke}" stroke-width="${index === 2 ? 2 : 1.2}" />`)
     if (!showInventoryKey && index === 2) {
@@ -1133,6 +1141,18 @@ export function buildSVG(
     }
     parts.push(`<text x="${x + 26}" y="39" font-size="12" font-family="system-ui, sans-serif" fill="#334155">${esc(item.label)}</text>`)
   })
+
+  if (categoryView) {
+    const y = pageHeight - categoryLegendHeight
+    parts.push(`<line x1="${OUTER_PAD}" y1="${y}" x2="${pageWidth - OUTER_PAD}" y2="${y}" stroke="#cbd5e1" />`)
+    parts.push(`<text x="${OUTER_PAD}" y="${y + 19}" font-size="15" font-family="system-ui, sans-serif" font-weight="700" fill="#0f172a">Vendor categories (tables)</text>`)
+    categoryItems.forEach((item, index) => {
+      const x = OUTER_PAD + index % 3 * (pageWidth - OUTER_PAD * 2) / 3
+      const row = y + 29 + Math.floor(index / 3) * 24
+      parts.push(`<rect x="${x}" y="${row}" width="15" height="15" rx="2" fill="${item.color}" stroke="#64748b" />`)
+      parts.push(`<text x="${x + 22}" y="${row + 12}" font-size="13" font-family="system-ui, sans-serif" fill="#334155">${esc(item.label)} (${item.count})</text>`)
+    })
+  }
 
   for (const section of roomSections) {
     const roomBounds = transformRect(context, section.bounds)
@@ -1172,9 +1192,11 @@ export function buildSVG(
       const inventoryMatch = vendorHasInventory(vendor, showInventoryKey)
       const inventoryColor = showInventoryKey ? inventoryColorMap.get(showInventoryKey) ?? '#2563eb' : null
       const caseCount = vendor?.cases ?? 0
-      const isCaseHighlighted = !options.highlightTableIds && caseCount > 0
+      const isCaseHighlighted = !categoryView && !options.highlightTableIds && caseCount > 0
       const sectionColor = table.sectionId ? sections[table.sectionId]?.color : null
-      const baseFill = showInventoryKey
+      const baseFill = categoryView
+        ? categoryMapFill({ assigned: !!assignment, held: !!table.hold, categories: vendorCategories(vendor) }, showInventoryKey!)
+        : showInventoryKey
         ? assignment
           ? inventoryMatch
             ? inventoryColor ?? '#2563eb'

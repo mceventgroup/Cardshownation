@@ -1,17 +1,17 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useEditorStore, selectShowInventoryKey, selectTables, selectVendorAssignments, selectVendors } from '@floorplanner/store/index'
 import { resolveVendorBuckets } from '@floorplanner/lib/vendor-resolution'
 import { compressTableLabels } from '@floorplanner/lib/table-ranges'
 import { buildShowInventoryOptions, parseInventoryTags, vendorHasInventory } from '@floorplanner/lib/show-inventory'
+import { CATEGORY_MAP_KEY, CATEGORY_STYLES, colorCategory, selectedCategory, vendorCategories } from '@floorplanner/lib/inventory-categories'
 
 export default function ShowModeVendorList() {
   const vendors = useEditorStore(selectVendors)
   const tables = useEditorStore(selectTables)
   const assignments = useEditorStore(selectVendorAssignments)
   const selectedInventoryKey = useEditorStore(selectShowInventoryKey)
-  const [collapsed, setCollapsed] = useState(false)
   const inventoryColorMap = useMemo(
     () => new Map(buildShowInventoryOptions(vendors).map(option => [option.key, option.color])),
     [vendors],
@@ -24,6 +24,7 @@ export default function ShowModeVendorList() {
         name: bucket.displayName,
         inventory: parseInventoryTags(bucket.vendor?.inventory),
         cases: bucket.vendor?.cases ?? 0,
+        category: colorCategory(vendorCategories(bucket.vendor)),
         inventoryMatch: vendorHasInventory(bucket.vendor, selectedInventoryKey),
         labels: bucket.assignments
           .map(assignment => tables[assignment.tableId]?.displayId ?? tables[assignment.tableId]?.label ?? assignment.tableId)
@@ -34,46 +35,15 @@ export default function ShowModeVendorList() {
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
   }, [assignments, selectedInventoryKey, tables, vendors])
 
-  const selectedInventoryColor = selectedInventoryKey ? inventoryColorMap.get(selectedInventoryKey) ?? '#2563eb' : null
+  const category = selectedCategory(selectedInventoryKey)
+  const selectedInventoryColor = category ? CATEGORY_STYLES[category].color : selectedInventoryKey && selectedInventoryKey !== CATEGORY_MAP_KEY ? inventoryColorMap.get(selectedInventoryKey) ?? '#2563eb' : null
 
   return (
-    <aside className={`flex h-full shrink-0 flex-col border-l border-slate-200 bg-white transition-[width] duration-200 ${collapsed ? 'w-[56px]' : 'w-[320px]'}`}>
-      <div className="border-b border-slate-200 px-3 py-3">
-        <div className={`flex items-start ${collapsed ? 'justify-center' : 'justify-between gap-3'}`}>
-          {collapsed ? (
-            <button
-              type="button"
-              onClick={() => setCollapsed(false)}
-              className="rounded-full border border-slate-200 px-2 py-2 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800"
-              aria-label="Expand vendor list"
-              title="Expand vendor list"
-            >
-              ‹
-            </button>
-          ) : (
-            <>
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Vendor List</div>
-                <div className="mt-1 text-sm text-slate-600">
-                  {rows.length} vendor{rows.length === 1 ? '' : 's'}
-                  {selectedInventoryKey ? ' matching this inventory' : ''}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCollapsed(true)}
-                className="rounded-full border border-slate-200 px-2 py-2 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800"
-                aria-label="Collapse vendor list"
-                title="Collapse vendor list"
-              >
-                ›
-              </button>
-            </>
-          )}
-        </div>
+    <aside className="absolute inset-y-0 left-0 z-20 flex h-full w-[min(320px,100%)] shrink-0 flex-col border-r border-slate-200 bg-white md:static">
+      <div className="border-b border-slate-200 p-3 text-sm font-semibold text-slate-700">
+        {rows.length} vendor{rows.length === 1 ? '' : 's'}
+        {selectedInventoryKey ? ' matching this inventory' : ''}
       </div>
-
-      {!collapsed && (
       <div className="min-h-0 flex-1 overflow-y-auto">
         {rows.length === 0 ? (
           <div className="px-4 py-8 text-sm text-slate-500">
@@ -85,11 +55,12 @@ export default function ShowModeVendorList() {
               <div key={row.id} className="grid grid-cols-[minmax(0,1fr)_72px] gap-3 px-4 py-3 text-sm">
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-2">
+                    {selectedInventoryKey === CATEGORY_MAP_KEY && <span className="h-2.5 w-2.5 shrink-0 rounded-full" title={CATEGORY_STYLES[row.category].label} style={{ backgroundColor: CATEGORY_STYLES[row.category].color }}/>}
                     {selectedInventoryColor && <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: selectedInventoryColor }} />}
                     <div className="truncate font-medium text-slate-900">{row.name}</div>
                     {row.cases > 0 && <span className="shrink-0 text-[11px] font-semibold text-blue-700">Cases {row.cases}</span>}
                   </div>
-                  {!selectedInventoryKey && row.inventory.length > 0 && (
+                  {(!selectedInventoryKey || selectedInventoryKey === CATEGORY_MAP_KEY) && row.inventory.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-slate-500">
                       {row.inventory.slice(0, 4).map((label, index) => (
                         <span key={label} className="inline-flex items-center gap-1">
@@ -107,7 +78,6 @@ export default function ShowModeVendorList() {
           </div>
         )}
       </div>
-      )}
     </aside>
   )
 }

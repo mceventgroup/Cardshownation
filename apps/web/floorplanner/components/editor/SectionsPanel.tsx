@@ -14,7 +14,7 @@ import { useEditorStore, selectSections, selectSelectedIds } from '@floorplanner
 import { SECTION_COLORS } from '@floorplanner/lib/defaults'
 import { createSectionId } from '@floorplanner/lib/id'
 import { getNextSectionName, type TableNumberingDirection } from '@floorplanner/domain/room-numbering'
-import NumberingPreview, { NUMBERING_DIRECTION_LABELS } from './NumberingPreview'
+import NumberingPreview, { NUMBERING_DIRECTION_LABELS, numberingHint } from './NumberingPreview'
 import type { Section, SectionId, TableId } from '@floorplanner/domain/types'
 
 export default function SectionsPanel() {
@@ -132,6 +132,8 @@ export default function SectionsPanel() {
             onChange={e => setNumberingDirection(e.target.value as TableNumberingDirection)}
             className={`w-full rounded-md border border-gray-300 px-2 py-1.5 text-xs ${fieldClassName}`}
           >
+            <option value="perimeter-snake">{NUMBERING_DIRECTION_LABELS['perimeter-snake']}</option>
+            <option value="snake">{NUMBERING_DIRECTION_LABELS.snake}</option>
             <option value="ltr">Left to Right</option>
             <option value="rtl">Right to Left</option>
             <option value="ttb">Top to Bottom</option>
@@ -141,7 +143,7 @@ export default function SectionsPanel() {
           </select>
         </label>
         <p className="mt-2 text-xs text-gray-500">
-          {numberingDirection === 'cw' || numberingDirection === 'ccw' ? 'Start at the top-left of each outer ring, then work inward. ' : ''}
+          {numberingHint(numberingDirection)}{' '}
           Each section starts at 01.
         </p>
         <button

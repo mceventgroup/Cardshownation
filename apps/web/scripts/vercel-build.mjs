@@ -4,18 +4,10 @@ import nextEnv from "@next/env";
 const { loadEnvConfig } = nextEnv;
 loadEnvConfig(process.cwd());
 const env = { ...process.env };
-const migrationDatabaseUrl =
-  env.DIRECT_URL?.trim() ||
-  env.DATABASE_URL_UNPOOLED?.trim() ||
-  env.POSTGRES_URL_NON_POOLING?.trim() ||
-  env.DATABASE_URL?.trim();
-
-if (!migrationDatabaseUrl) {
-  console.error("A production database URL is required before migrations can run.");
+if (!env.DATABASE_URL?.startsWith("mysql://")) {
+  console.error("A MariaDB connection URL is required before migrations can run.");
   process.exit(1);
 }
-
-env.DIRECT_URL = migrationDatabaseUrl;
 
 function run(command, args) {
   const result = spawnSync(command, args, {
@@ -41,6 +33,6 @@ run(npxCommand, [
   "prisma",
   "migrate",
   "deploy",
-  "--schema=../../packages/db/prisma/schema.prisma",
+  "--schema=../../packages/db/prisma/mariadb/schema.prisma",
 ]);
 run(npmCommand, ["run", "build"]);

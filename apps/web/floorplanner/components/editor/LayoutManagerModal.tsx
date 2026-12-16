@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { useEditorStore } from '@floorplanner/store/index'
+import { forgetDeviceWorkspace, useEditorStore } from '@floorplanner/store/index'
 import { hasPendingEditorChanges } from '@floorplanner/lib/editor-save-state'
 import { keepCurrentDeviceShow, saveCurrentShow } from '@floorplanner/lib/save-show'
 import { deleteLayout, getActiveLayoutId, listLayouts, recoverLayoutsFromStorage, type LayoutEntry } from '@floorplanner/lib/persistence'
@@ -61,7 +61,9 @@ export default function LayoutManagerModal({ onClose }: { onClose: () => void })
     if (source === 'device') {
       if (!useEditorStore.getState().switchToLayout(id)) throw new Error('This saved show could not be opened. Try recovering device saves below.')
     } else {
+      const generation = useEditorStore.getState().documentGeneration
       const saved = await loadCloudLayout(id)
+      if (generation !== useEditorStore.getState().documentGeneration) return
       useEditorStore.getState().loadDocumentSlice(saved.data, { source: 'cloud', label: saved.name, cloudLayout: { id: saved.id, name: saved.name, revision: saved.revision } })
     }
     onClose()
@@ -100,7 +102,12 @@ export default function LayoutManagerModal({ onClose }: { onClose: () => void })
         </div>
       </div>
       <div className="space-y-3 border-t border-slate-200 bg-slate-50 p-5">
-        <p className="text-xs text-slate-500">Device copies stay in this browser. Cloud autosave keeps account shows available on your other devices.</p>
+        <p className="text-xs text-slate-500">Device copies stay in this browser for your signed-in workspace. On shared computers, use a private window and close it when you finish. Older drafts without a verified owner stay separate.</p>
+        <button className="text-xs font-medium text-red-700 underline" disabled={busy} onClick={() => void perform(async () => {
+          if (!window.confirm('Remove all drafts, device saves and drawing reviews for this workspace from this browser? Unsynced work will be lost. Account saves and downloaded files will remain. Close any other tabs for this workspace first.')) return
+          await forgetDeviceWorkspace()
+          window.location.replace('/floorplanner')
+        })}>Clear this workspace from this device</button>
         {accountReady && <button className={button} disabled={busy} onClick={() => void perform(async () => { setMessage(await saveCurrentShow(true)); setAccount(await listCloudLayouts()); refreshDevice() })}>{cloudId ? 'Save current show to account' : 'Copy current show to account'}</button>}
         <details><summary className="cursor-pointer text-sm font-medium text-slate-700">Make a copy for another show</summary><div className="mt-3 flex gap-2"><input aria-label="New show copy name" value={copyName} onChange={event => setCopyName(event.target.value)} className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm" /><button className={button} disabled={busy || !copyName.trim()} onClick={() => void perform(() => { if (!prepareToOpen()) return; useEditorStore.getState().saveCurrentLayoutAs(copyName.trim()); onClose() })}>Create copy</button></div><p className="mt-2 text-xs text-slate-500">Creates a separate device save and opens it. The original stays in your list.</p></details>
         <details><summary className="cursor-pointer text-xs text-slate-500">Missing an older device save?</summary><button className="mt-2 text-sm text-blue-700" disabled={busy} onClick={() => void perform(() => { const count = recoverLayoutsFromStorage(); refreshDevice(); setMessage(count ? 'Recovered ' + count + ' device saves.' : 'No older saves found in this browser.') })}>Recover device saves</button></details>

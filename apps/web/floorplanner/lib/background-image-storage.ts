@@ -1,3 +1,5 @@
+import { sharedDevice } from './desk-storage'
+import { getFloorplannerStorageNamespace } from './runtime'
 import type { BackgroundImage, BackgroundImageId } from '@floorplanner/domain/types'
 
 const DB_NAME = 'floorplanner-assets'
@@ -10,14 +12,14 @@ type StoredBackgroundImage = {
 }
 
 function hasIndexedDb(): boolean {
-  return typeof indexedDB !== 'undefined'
+  return !sharedDevice() && typeof indexedDB !== 'undefined'
 }
 
-function openDb(): Promise<IDBDatabase | null> {
+function openDb(legacy: boolean): Promise<IDBDatabase | null> {
   if (!hasIndexedDb()) return Promise.resolve(null)
 
   return new Promise((resolve) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION)
+    const request = indexedDB.open(legacy ? DB_NAME : DB_NAME + ':' + getFloorplannerStorageNamespace(), DB_VERSION)
 
     request.onupgradeneeded = () => {
       const db = request.result
@@ -34,8 +36,9 @@ function openDb(): Promise<IDBDatabase | null> {
 async function withStore<T>(
   mode: IDBTransactionMode,
   callback: (store: IDBObjectStore) => Promise<T>,
+  legacy = false,
 ): Promise<T | null> {
-  const db = await openDb()
+  const db = await openDb(legacy)
   if (!db) return null
 
   try {
@@ -69,7 +72,7 @@ export function canPersistBackgroundImagesExternally(): boolean {
 export async function saveBackgroundImagesExternally(
   images: Record<string, BackgroundImage>,
 ): Promise<void> {
-  const list = Object.values(images)
+  const list = Object.values(images).filter(image => image.dataUrl)
   if (list.length === 0) return
 
   await withStore('readwrite', async store => {
@@ -81,6 +84,7 @@ export async function saveBackgroundImagesExternally(
 
 export async function loadBackgroundImagesExternally(
   images: Record<string, BackgroundImage>,
+  legacy = false,
 ): Promise<Record<string, BackgroundImage>> {
   const idsNeedingData = Object.values(images)
     .filter(image => !image.dataUrl)
@@ -99,7 +103,7 @@ export async function loadBackgroundImagesExternally(
       restored.set(entry[0], entry[1])
     }
     return restored
-  })
+  }, legacy)
 
   if (!loaded) return images
 
@@ -121,7 +125,10 @@ export async function deleteBackgroundImagesExternally(imageIds: string[]): Prom
 }
 
 export async function clearAllBackgroundImagesExternally(): Promise<void> {
-  await withStore('readwrite', async store => {
+  if (!hasIndexedDb()) return
+  const cleared = await withStore('readwrite', async store => {
     await requestToPromise(store.clear())
+    return true
   })
+  if (!cleared) throw new Error('The browser could not clear the drawing cache. Clear site data before leaving this device.')
 }
