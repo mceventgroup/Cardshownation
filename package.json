@@ -6,6 +6,8 @@
     "packages/*"
   ],
   "scripts": {
+    "prebuild": "node scripts/website-release-check.cjs",
+    "prebuild:hostinger": "node scripts/website-release-check.cjs",
     "dev": "turbo run dev",
     "start": "npm run start --workspace @csn/web",
     "build": "turbo run build",
