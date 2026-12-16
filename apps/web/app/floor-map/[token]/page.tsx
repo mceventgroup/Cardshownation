@@ -1,4 +1,6 @@
 import { notFound } from 'next/navigation'
+import { loadInventory } from '@floorplanner/lib/server/map-inventory'
+import { getUserSession } from '@/lib/user-auth'
 import PublicMap from '@floorplanner/components/PublicMap'
 import { publishedMap } from '@floorplanner/lib/server/cloud-layout-store'
 
@@ -13,5 +15,6 @@ export default async function Page({params, searchParams}:{
   const {vendor}=await searchParams
   const map=await publishedMap(token)
   if(!map) notFound()
-  return <main className="mx-auto max-w-5xl px-3 py-6"><PublicMap map={map} focus={typeof vendor==='string'?vendor:''}/></main>
+  const inventory=map.inventory?await loadInventory(token,map.inventory,(await getUserSession())?.user):undefined
+  return <main className="mx-auto max-w-5xl px-3 py-6"><PublicMap inventory={inventory} map={map} focus={typeof vendor==='string'?vendor:''}/></main>
 }

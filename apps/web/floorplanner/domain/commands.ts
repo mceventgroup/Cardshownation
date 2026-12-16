@@ -260,6 +260,12 @@ export interface ClearVendorAssignmentCommand extends CommandBase {
   readonly assignment: VendorAssignment
 }
 
+/** Clear only selected vendor-to-table assignments, as one undoable operation. */
+export interface ClearVendorAssignmentsCommand extends CommandBase {
+  readonly type: 'CLEAR_VENDOR_ASSIGNMENTS'
+  readonly assignments: ReadonlyArray<VendorAssignment>
+}
+
 /**
  * Batch-assign multiple vendors to tables. One undo step for the entire batch.
  * Used by bulk paste in the Vendor Roster panel.
@@ -404,6 +410,7 @@ export type LayoutCommand =
   | AssignVendorCommand
   | UpdateVendorAssignmentCommand
   | ClearVendorAssignmentCommand
+  | ClearVendorAssignmentsCommand
   | BatchAssignVendorsCommand
   | ApplyImportCommand
   | SetRoomCommand

@@ -1,8 +1,9 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { Armchair, Grid2X2, Hand, Hash, Keyboard, Lock, LockOpen, MousePointer2, Pencil, Plus, Rows3, Ruler, X } from 'lucide-react'
+import { Armchair, Grid2X2, Hand, Hash, Keyboard, Lock, LockOpen, MousePointer2, Pencil, Plus, Rows3, Ruler, Scan, X } from 'lucide-react'
 import { useEditorStore, selectSelectedRowId, type ActiveTool, type WorkspacePanel, type WorkspaceTab } from '@floorplanner/store/index'
+import { CATEGORY_MAP_KEY } from '@floorplanner/lib/inventory-categories'
 import { vendorDisplayName } from '@floorplanner/lib/vendor-resolution'
 import { holdReasons, type TableHold, type VendorId } from '@floorplanner/domain/types'
 import TableBuilderPanel from './TableBuilderPanel'
@@ -77,9 +78,34 @@ function PanelButton({ name, children }: { name: WorkspacePanel; children?: Reac
   )
 }
 
+function ClearAssignmentTools() {
+  const active = useEditorStore(s => s.activeTool === 'box-select-vendors')
+  const setTool = useEditorStore(s => s.setActiveTool)
+  const clearAssignments = useEditorStore(s => s.clearSelectedVendorAssignments)
+  const count = useEditorStore(s => Object.values(s.vendorAssignments).filter(a =>
+    s.selectedIds.has(a.tableId) && s.tables[a.tableId] && !s.vendors[a.vendorId]?.locked).length)
+  const lockedCount = useEditorStore(s => Object.values(s.vendorAssignments).filter(a =>
+    s.selectedIds.has(a.tableId) && s.tables[a.tableId] && s.vendors[a.vendorId]?.locked).length)
+  return <>
+    <button type="button" className={control} aria-pressed={active}
+      onClick={() => setTool(active ? 'select' : 'box-select-vendors')}>
+      <Scan size={16} aria-hidden />{active ? 'Exit vendor box select' : 'Box select vendors'}
+    </button>
+    {active && <>
+      <button type="button" onClick={clearAssignments} disabled={count === 0}
+        title="Clear assignments only (Delete); keep tables and vendor bookings"
+        className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 text-xs font-semibold text-red-800 hover:bg-red-100 disabled:opacity-50">
+        Clear selected assignments ({count})
+      </button>
+      {lockedCount > 0 && <span role="status" className="text-xs font-medium text-slate-600">{lockedCount} locked — kept</span>}
+    </>}
+  </>
+}
+
 function AssignmentTools() {
   const visible = useEditorStore(s => s.workspacePanel === 'roster')
   const active = useEditorStore(s => s.activeVendorId)
+  const reviewingVendor = useEditorStore(s => s.reviewingVendor)
   const setActive = useEditorStore(s => s.setActiveVendor)
   const vendors = useEditorStore(s => s.vendors)
   const list = useMemo(() => Object.values(vendors).sort((a, b) => vendorDisplayName(a).localeCompare(vendorDisplayName(b))), [vendors])
@@ -95,6 +121,8 @@ function AssignmentTools() {
         {list.map(vendor => <option key={vendor.id} value={vendor.id}>{vendorDisplayName(vendor)}</option>)}
       </select>
     )}
+    {active && !visible && reviewingVendor && !vendors[active]?.locked &&
+      <button className={control} onClick={() => setActive(active, 'assign')}>Edit assignments</button>}
     {active && !visible && <button className={control} onClick={() => setActive(null)}>Done</button>}
     <PanelButton name="cases"><Armchair size={16} aria-hidden />Case rentals</PanelButton>
   </>
@@ -160,8 +188,16 @@ export function WorkspaceTools({ selectionActions, historyActions }: { selection
             {selectionActions}
           </>}
         </>}
-        {tab === 'vendors' && <AssignmentTools />}
+        {tab === 'vendors' && <>
+          <ClearAssignmentTools />
+          {tool !== 'box-select-vendors' && <AssignmentTools />}
+        </>}
         {tab === 'review' && <PanelButton name="checks"><Grid2X2 size={16} aria-hidden />Layout checks</PanelButton>}
+        {(tab === 'vendors' || tab === 'review') && <button className={control} onClick={()=>{
+          const state = useEditorStore.getState()
+          state.setShowMode(true)
+          state.setShowInventoryKey(CATEGORY_MAP_KEY)
+        }}>Category map</button>}
         {(tab === 'vendors' || tab === 'review') && <button className={control+' bg-blue-50 font-semibold text-blue-800'} onClick={()=>setDesk(true)}>Show desk</button>}
         {desk && <ShowDesk close={()=>setDesk(false)}/>}
         {historyActions}

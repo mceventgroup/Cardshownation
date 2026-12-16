@@ -153,7 +153,7 @@ export default function ShowModeSidebar({
             <div>
               <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-300">Current View</div>
               <div className="mt-2 text-sm font-semibold">
-                {selectedInventoryLabel ? `${selectedInventoryLabel} inventory` : showSectionColors ? 'Section colors' : 'Vendor colors'}
+                {selectedInventoryLabel ? selectedInventoryLabel : showSectionColors ? 'Section colors' : 'Vendor colors'}
               </div>
               <div className="mt-1 text-xs text-slate-300">
                 {selectedInventoryLabel

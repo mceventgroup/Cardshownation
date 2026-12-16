@@ -1,4 +1,5 @@
 import type { Vendor } from '@floorplanner/domain/types'
+import { isCategoryView, matchesCategory, vendorCategories } from './inventory-categories'
 
 export type InventoryFilter = 'pokemon' | 'sports'
 
@@ -86,6 +87,7 @@ export function buildShowInventoryOptions(vendors: Record<string, Vendor>): Show
 }
 
 export function vendorHasInventory(vendor: Vendor | null | undefined, inventoryKey: string | null): boolean {
+  if (isCategoryView(inventoryKey)) return matchesCategory(vendorCategories(vendor), inventoryKey)
   if (!vendor || !inventoryKey) return false
   return parseInventoryTags(vendor.inventory).some(label => label.toLowerCase() === inventoryKey)
 }

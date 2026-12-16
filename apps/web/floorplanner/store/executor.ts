@@ -254,6 +254,11 @@ export function applyCommand(state: MutableCanvasState, command: LayoutCommand):
       break
     }
 
+    case 'CLEAR_VENDOR_ASSIGNMENTS': {
+      for (const assignment of command.assignments) delete state.vendorAssignments[assignment.id]
+      break
+    }
+
     case 'CLEAR_VENDOR_ASSIGNMENT': {
       delete state.vendorAssignments[command.assignment.id]
       break
@@ -594,6 +599,11 @@ export function reverseCommand(state: MutableCanvasState, command: LayoutCommand
     case 'UPDATE_VENDOR_ASSIGNMENT': {
       const a = state.vendorAssignments[command.assignmentId]
       if (a) safeAssign(a, command.prev)
+      break
+    }
+
+    case 'CLEAR_VENDOR_ASSIGNMENTS': {
+      for (const assignment of command.assignments) state.vendorAssignments[assignment.id] = { ...assignment }
       break
     }
 

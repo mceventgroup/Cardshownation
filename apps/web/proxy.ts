@@ -57,6 +57,12 @@ function secureResponse(response: NextResponse, policy: string) {
 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  if (process.env.CSN_STAGING === "1" && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    return new NextResponse("Staging is read-only.", {
+      status: 405, headers: { Allow: "GET, HEAD, OPTIONS", "Cache-Control": "no-store" },
+    });
+  }
+  if (pathname.startsWith("/api/")) return NextResponse.next();
   const nonce = crypto.randomUUID().replace(/-/g, "");
   const hasAuthenticatedSession = AUTHENTICATED_SESSION_COOKIES.some(
     (cookieName) => req.cookies.has(cookieName),
@@ -108,6 +114,7 @@ export async function proxy(req: NextRequest) {
 
 export const config = {
   matcher: [
+    "/api/:path*",
     "/((?!api|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml).*)",
   ],
 };

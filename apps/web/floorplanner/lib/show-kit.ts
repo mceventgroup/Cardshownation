@@ -1,5 +1,6 @@
 import type { DocumentSlice } from './persistence'
 import { buildSVG, type ExportDocument } from './export'
+import { CATEGORY_MAP_KEY } from './inventory-categories'
 import { assignedVendors } from './share-assignments'
 import { getRoomLabel } from '../domain/room-numbering'
 
@@ -29,6 +30,13 @@ export function buildFloorImage(data: DocumentSlice): ExportDocument {
   return buildSVG(Object.values(data.tables), data.sections, {}, data.vendorAssignments, data.room, Object.values(data.doors), {
     title: 'Show floor', metadata: { eventName: data.settings.eventName, date: data.settings.eventDate },
     showVendorNames: false, showPaymentStatus: false,
+  }, data.backgroundImages)
+}
+
+export function buildCategoryMapImage(data: DocumentSlice, key = CATEGORY_MAP_KEY): ExportDocument {
+  return buildSVG(Object.values(data.tables), data.sections, data.vendors, data.vendorAssignments, data.room, Object.values(data.doors), {
+    title: 'Vendor category map', metadata: { eventName: data.settings.eventName, date: data.settings.eventDate },
+    showVendorNames: false, showPaymentStatus: false, showInventoryKey: key,
   }, data.backgroundImages)
 }
 

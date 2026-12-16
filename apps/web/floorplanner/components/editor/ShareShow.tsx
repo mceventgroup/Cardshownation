@@ -39,7 +39,14 @@ async function manage(id:string,action:string,options:Record<string,string|numbe
 }
 
 function Owner({id,ready,revision}:{id:string;ready:boolean;revision:number}) {
+  const defaultDate=useEditorStore(s=>s.settings.eventDate)
+  const [inventory,enable]=useState<boolean>()
+  const [first,start]=useState<string>()
+  const [last,end]=useState<string>()
   const [info,set]=useState<Sharing>()
+  const enabled=inventory??!!info?.map?.inventory
+  const day=first??info?.map?.inventory?.start??defaultDate
+  const finalDay=last??info?.map?.inventory?.end??day
   const [error,message]=useState('')
   const [busy,wait]=useState(false)
   const [email,edit]=useState('')
@@ -48,8 +55,12 @@ function Owner({id,ready,revision}:{id:string;ready:boolean;revision:number}) {
     const controller=new AbortController()
     wait(true)
     message('')
-    manage(id,'status',{},controller.signal).then(set).catch(e=>{if(!controller.signal.aborted)message(e.message)})
-      .finally(()=>{if(!controller.signal.aborted)wait(false)})
+    // Let an immediate unmount cancel the request before it reaches the server.
+    queueMicrotask(()=>{
+      if(controller.signal.aborted)return
+      manage(id,'status',{},controller.signal).then(set).catch(e=>{if(!controller.signal.aborted)message(e.message)})
+        .finally(()=>{if(!controller.signal.aborted)wait(false)})
+    })
     return ()=>controller.abort()
   },[id,reload])
   async function act(action:string,prompt:string,options:Record<string,string|number>={}) {
@@ -58,6 +69,7 @@ function Owner({id,ready,revision}:{id:string;ready:boolean;revision:number}) {
     message('')
     try {
       set(await manage(id,action,options))
+      if(action==='publish'||action==='unpublish') {enable(undefined);start(undefined);end(undefined)}
       edit('')
     } catch(e) {message(e instanceof Error?e.message:'Check your connection.')}
     finally{wait(false)}
@@ -75,8 +87,19 @@ function Owner({id,ready,revision}:{id:string;ready:boolean;revision:number}) {
         <button className={button}>Grant access</button>
       </form>
       <h3 className="border-t pt-3 font-semibold">{url?'Published revision '+info.published:'Map is private'}</h3>
-      <p>Anyone with a map or assignment link can browse the full published directory. Each assignment link highlights one vendor. Publishing takes a snapshot. Review names, including personal names, and labels in the preview below.</p>
-      <button className={button} disabled={!ready||revision!==info.revision} onClick={()=>void act('publish','Publish the reviewed event title, table labels, positions and displayed vendor names for anyone with the link?',{revision})}>{url?'Update published map':'Publish vendor map'}</button>
+      <p>Anyone with a map or assignment link can browse the full published directory. Each assignment link highlights one vendor. Publishing takes a snapshot. Review names, including personal names, labels, and broad inventory categories in the preview below. Only category labels, not raw booking inventory, appear on the category map.</p>
+      <div className="space-y-2 rounded-lg bg-slate-50 p-3">
+        <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={enabled} onChange={e=>enable(e.target.checked)}/> Enable vendor inventory and guest achievements</label>
+        {enabled && <>
+          <p>Check vendor emails before publishing. Vendors with a matching verified account can post directly to the public map. Emails stay private. Changing the first day or assigned email starts a new listing.</p>
+          <div className="flex flex-wrap gap-3">
+            <label>First day <input className="rounded border p-1" type="date" value={day} onChange={e=>{start(e.target.value);end(e.target.value)}}/></label>
+            <label>Last day <input className="rounded border p-1" type="date" min={day} value={finalDay} onChange={e=>end(e.target.value)}/></label>
+          </div>
+          <p>Guest feedback runs on these dates only, up to 7 days in Central time.</p>
+        </>}
+      </div>
+      <button className={button} disabled={!ready||revision!==info.revision||(enabled&&(!day||!finalDay||finalDay<day))} onClick={()=>void act('publish','Publish this map, vendor names and broad inventory categories for anyone with the link? '+(enabled?'Vendors can publish inventory immediately.':'Vendor listings will be hidden.'),enabled?{revision,start:day,end:finalDay}:{revision})}>{url?'Update published map':'Publish vendor map'}</button>
       {(!ready||revision!==info.revision) && <p>Save your changes to your account or reopen the latest revision, then refresh sharing status.</p>}
       {url && info.map && <>
         <button className={button+' ml-2'} onClick={()=>void act('unpublish','Take down the map and invalidate all assignment links and QR codes?')}>Take down map</button>

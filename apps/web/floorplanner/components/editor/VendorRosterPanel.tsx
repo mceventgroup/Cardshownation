@@ -356,6 +356,7 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
   const fieldClassName =
     'border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400'
   const activeVendorId = useEditorStore(selectActiveVendorId)
+  const reviewingVendor = useEditorStore(s => s.reviewingVendor)
   const settings = useEditorStore(selectSettings)
   const tables = useEditorStore(selectTables)
   const vendors = useEditorStore(selectVendors)
@@ -475,7 +476,7 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
 
   function assignActiveVendorToSelection() {
     const vendor = activeVendorId ? vendors[activeVendorId] : null
-    if (!vendor) return
+    if (!vendor || reviewingVendor) return
     const tableIds = [...selectedIds].filter(id => tables[id] && assignmentMap.get(id as TableId)?.vendorId !== vendor.id) as TableId[]
     if (tableIds.length === 0) return
 
@@ -705,11 +706,11 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
           {activeVendor ? (
             <>
               <span className="rounded-lg bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-800 ring-1 ring-teal-200">
-                Assigning: {vendorDisplayName(activeVendor)}
+                {reviewingVendor ? 'Viewing' : 'Assigning:'} {vendorDisplayName(activeVendor)}
               </span>
               <button
                 onClick={assignActiveVendorToSelection}
-                disabled={selectedTableCount === 0}
+                disabled={reviewingVendor || selectedTableCount === 0}
                 className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:bg-slate-300"
               >
                 Assign to {selectedTableCount || 0} selected
@@ -876,7 +877,16 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
                   </div>
                   <div className={`${cellClass('text-left')} flex min-w-0 items-center gap-2 py-1`}>
                     {settings.vendorColorCoding && summary.isPremium && <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />}
-                    <div className="truncate font-medium text-slate-900">{summary.company}</div>
+                    {summary.vendor && summary.assigned > 0 ? (
+                      <button type="button" className="truncate font-medium text-teal-800 hover:underline"
+                        aria-label={'Show tables for ' + summary.company}
+                        onClick={e => {
+                          e.stopPropagation()
+                          setActiveVendor(summary.vendor!.id, 'review')
+                          setExpanded(false)
+                          if (window.matchMedia('(max-width: 767px)').matches) useEditorStore.getState().setWorkspacePanel(null)
+                        }}>{summary.company}</button>
+                    ) : <div className="truncate font-medium text-slate-900">{summary.company}</div>}
                   </div>
                   <div className={`${cellClass('text-left')} py-1 text-slate-600`}>{summary.email || '-'}</div>
                   <div className={`${cellClass('text-left')} py-1 text-slate-600`}>{summary.category || '-'}</div>
@@ -1001,10 +1011,18 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
       </div>
       <div className="shrink-0 space-y-2 border-t border-slate-200 bg-slate-50 p-3">
         {activeVendor ? <>
-          <p className="text-xs text-slate-700">Assigning: <strong>{vendorDisplayName(activeVendor)}</strong>{activeSummary ? ` · ${activeSummary.open} open` : ''}</p>
+          <p className="text-xs text-slate-700">{reviewingVendor ? 'Viewing' : 'Assigning:'} <strong>{vendorDisplayName(activeVendor)}</strong>{activeSummary ? ` · ${activeSummary.open} open` : ''}</p>
           {activeSummary?.inventory && <p className="line-clamp-2 break-words text-xs text-teal-800" title={activeSummary.inventory}>{activeSummary.inventory}</p>}
-          <div className="flex flex-wrap gap-2"><button onClick={assignActiveVendorToSelection} disabled={selectedTableCount === 0} className="rounded-lg bg-teal-700 px-2 py-1.5 text-xs text-white disabled:bg-slate-300">Assign selection ({selectedTableCount})</button><button onClick={() => setActiveVendor(null)} className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs text-slate-700">Done</button></div>
-        </> : <p className="text-xs text-slate-500">Choose a vendor, then click open tables on the map.</p>}
+          <div className="flex flex-wrap gap-2">
+            {reviewingVendor ? !activeVendor.locked && (
+              <button onClick={() => setActiveVendor(activeVendor.id, 'assign')} className="rounded-lg border border-teal-700 px-2 py-1.5 text-xs text-teal-800">Edit assignments</button>
+            ) : <>
+              {!!activeSummary?.assigned && <button onClick={() => setActiveVendor(activeVendor.id, 'review')} className="rounded-lg border border-teal-700 px-2 py-1.5 text-xs text-teal-800">Show tables</button>}
+              <button onClick={assignActiveVendorToSelection} disabled={selectedTableCount === 0} className="rounded-lg bg-teal-700 px-2 py-1.5 text-xs text-white disabled:bg-slate-300">Assign selection ({selectedTableCount})</button>
+            </>}
+            <button onClick={() => setActiveVendor(null)} className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs text-slate-700">Done</button>
+          </div>
+        </> : <p className="text-xs text-slate-500">Choose a vendor to place them or see their assigned tables.</p>}
         <button onClick={handleAutoAssign} className="w-full rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-xs font-medium text-blue-700">Auto-assign open booths</button>
         {assignmentMessage && <p role="status" className="text-xs text-slate-600">{assignmentMessage}</p>}
       </div>

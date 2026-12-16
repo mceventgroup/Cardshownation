@@ -242,3 +242,56 @@ test('inventory groups include mixed bookings and do not count non-sports cards 
   assert.deepEqual(inventoryGroups('Non-Sports, Non Sport Cards, TCG'), [])
   assert.deepEqual(inventoryGroups(''), [])
 })
+
+
+test('box clear removes only unlocked selected assignments, preserves bookings and tables, and undoes as one batch', () => {
+  setup(5)
+  get().startImportSession('Company,Quantity,Table Number\nMulti,2,"1,4"\nLocked,1,2\nOther,1,3')
+  assert.ok(get().applyImport())
+  const locked = Object.values(get().vendors).find(v => v.name === 'Locked')!
+  get().updateVendor(locked.id, { locked: true })
+  const { tables, vendors, vendorAssignments } = get()
+  const initialHistory = get().history.past.length
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  let accept = false
+  const prompts: string[] = []
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    confirm(message: string) { prompts.push(message); return accept },
+  } })
+  try {
+    get().setSelected(['t0'])
+    get().setActiveTool('box-select-vendors')
+    assert.equal(get().selectedIds.size, 0)
+    assert.equal(get().workspaceTab, 'vendors')
+    assert.equal(get().workspacePanel, null)
+    assert.equal(get().clearSelectedVendorAssignments(), false)
+    get().setSelected(['t0', 't1', 't2', 't4'])
+    assert.equal(get().clearSelectedVendorAssignments(), false)
+    assert.equal(prompts.length, 1)
+    assert.match(prompts[0], /2 selected tables/)
+    assert.deepEqual(get().vendorAssignments, vendorAssignments)
+    accept = true
+    assert.equal(get().clearSelectedVendorAssignments(), true)
+    assert.equal(prompts.length, 2)
+    assert.equal(get().history.past.length, initialHistory + 1)
+    assert.deepEqual(Object.values(get().vendorAssignments).map(a => a.tableId).sort(), ['t1', 't3'])
+    assert.deepEqual(get().tables, tables)
+    assert.deepEqual(get().vendors, vendors)
+    assert.equal(get().selectedIds.size, 0)
+    get().undo()
+    assert.deepEqual(get().vendorAssignments, vendorAssignments)
+    get().redo()
+    assert.deepEqual(Object.values(get().vendorAssignments).map(a => a.tableId).sort(), ['t1', 't3'])
+    get().undo()
+    const lockedAssignment = Object.values(vendorAssignments).find(a => a.vendorId === locked.id)!
+    assert.equal(get().dispatch({ type: 'CLEAR_VENDOR_ASSIGNMENTS', assignments: [lockedAssignment], timestamp: 1 }), false)
+    get().setSelected(['t0'])
+    get().setActiveTool('select')
+    assert.equal(get().selectedIds.size, 0)
+    assert.equal(get().clearSelectedVendorAssignments(), false)
+    assert.deepEqual(get().vendorAssignments, vendorAssignments)
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'window', previous)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
+})

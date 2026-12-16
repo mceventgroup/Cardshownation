@@ -3,9 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "main": "./src/index.ts",
+  "prisma": {
+    "schema": "./prisma/mariadb/schema.prisma"
+  },
   "scripts": {
     "postinstall": "prisma generate",
     "db:generate": "prisma generate",
+    "db:clients": "prisma generate --schema prisma/schema.prisma && prisma generate --schema prisma/mariadb/schema.prisma",
+    "db:copy": "prisma generate --schema prisma/schema.prisma && node prisma/mariadb/copy-postgres-data.cjs",
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",

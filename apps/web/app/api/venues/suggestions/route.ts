@@ -8,7 +8,15 @@ export async function GET(request: NextRequest) {
   const state = request.nextUrl.searchParams.get("state")?.trim().toUpperCase() ?? "";
   if (q.length < 2) return NextResponse.json({ venues: [] });
   try {
-    const venues = await db.venue.findMany({ where: { name: { contains: q, mode: "insensitive" }, ...(state ? { state } : {}) }, select: { id: true, name: true, address1: true, city: true, state: true }, orderBy: { name: "asc" }, take: 6 });
+    // Venue identity uses an exact name, but suggestions should ignore capitalization.
+    const venues = await db.$queryRaw<Array<{
+      id: string; name: string; address1: string; city: string; state: string;
+    }>>`
+      SELECT id, name, address1, city, state FROM Venue
+      WHERE LOCATE(${q}, name COLLATE utf8mb4_unicode_ci) > 0
+        AND (${state} = '' OR state = ${state})
+      ORDER BY name COLLATE utf8mb4_unicode_ci, id LIMIT 6
+    `;
     return NextResponse.json({ venues });
   } catch {
     return NextResponse.json({ venues: [] });

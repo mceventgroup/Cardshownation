@@ -1,4 +1,3 @@
-import { Resend } from "resend";
 import type { UserRole } from "@csn/db";
 import { db } from "@/lib/db";
 
@@ -81,14 +80,6 @@ export function getEmailConfigStatus() {
   };
 }
 
-function getResend() {
-  const config = getEmailConfigStatus();
-  if (!config.ready) {
-    throw new Error(config.error);
-  }
-  return new Resend(process.env.RESEND_API_KEY!.trim());
-}
-
 export function getFromAddress() {
   return (
     process.env.RESEND_FROM_EMAIL?.trim() ||
@@ -97,29 +88,41 @@ export function getFromAddress() {
   );
 }
 
-async function sendEmail(input: Parameters<Resend["emails"]["send"]>[0]) {
+async function sendEmail(input: { from: string; to: string | string[]; subject: string; html: string; text?: string }) {
   const recipients = (Array.isArray(input.to) ? input.to : [input.to]).map((value) => value.toLowerCase());
   if (process.env.EMAIL_SUPPRESSION_CHECK_DISABLED !== "1") {
     const suppressed = await db.emailSuppression.findFirst({ where: { email: { in: recipients } } });
     if (suppressed) throw new Error("Email recipient is suppressed.");
   }
-  const resend = getResend();
-  const result = await resend.emails.send(input);
-
-  if (result.error) {
-    throw new Error(`Email send failed for ${input.to}: ${result.error.message}`);
+  const config = getEmailConfigStatus();
+  if (!config.ready) {
+    throw new Error(config.error);
   }
 
-  if (!result.data?.id) {
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.RESEND_API_KEY!.trim()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(input),
+  });
+  const result = await response.json().catch(() => null) as { id?: string; message?: string } | null;
+
+  if (!response.ok) {
+    throw new Error(`Email send failed for ${input.to}: ${result?.message || `HTTP ${response.status}`}`);
+  }
+
+  if (!result?.id) {
     throw new Error("Email send failed: provider did not return a message id.");
   }
 
   console.info("[email] sent", {
-    id: result.data.id,
+    id: result.id,
     subject: input.subject,
   });
 
-  return result.data;
+  return result;
 }
 
 function getResetAudienceLabel(role: UserRole) {

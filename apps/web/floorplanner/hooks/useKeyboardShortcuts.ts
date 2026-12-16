@@ -70,6 +70,19 @@ export function useKeyboardShortcuts() {
         return
       }
 
+      // In vendor selection mode, Delete unassigns vendors rather than deleting tables.
+      const vendorBox = useEditorStore.getState().activeTool === 'box-select-vendors'
+      if (vendorBox && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault()
+        if (!e.repeat) useEditorStore.getState().clearSelectedVendorAssignments()
+        return
+      }
+      // Disable physical layout shortcuts and whole-map selection in this mode.
+      if (vendorBox && ((ctrl && ['a', 'c', 'v'].includes(e.key.toLowerCase())) || e.key === 'p')) {
+        e.preventDefault()
+        return
+      }
+
       // Copy
       if (ctrl && e.key === 'c') {
         if (selectedIds.size === 0) return

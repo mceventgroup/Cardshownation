@@ -7,6 +7,7 @@
   ],
   "scripts": {
     "dev": "turbo run dev",
+    "start": "npm run start --workspace @csn/web",
     "build": "turbo run build",
     "lint": "turbo run lint",
     "typecheck": "tsc --noEmit -p apps/web/tsconfig.json",
@@ -17,12 +18,17 @@
     "verify:tcdb-links": "tsx scripts/verify-tcdb-links.ts",
     "verify:import-sources": "tsx --tsconfig apps/web/tsconfig.json scripts/verify-import-sources.ts",
     "verify:kansas-shows": "tsx --tsconfig apps/web/tsconfig.json scripts/verify-kansas-card-shows.ts",
+    "verify:mariadb": "tsx --tsconfig apps/web/tsconfig.json scripts/verify-mariadb.ts",
+    "transfer:check": "npm run db:clients --workspace @csn/db && node scripts/hostinger-transfer.cjs verify",
+    "transfer:apply": "npm run db:clients --workspace @csn/db && node scripts/hostinger-transfer.cjs apply",
+    "db:copy": "npm run db:copy --workspace @csn/db --",
     "db:generate": "turbo run db:generate",
     "db:push": "turbo run db:push",
     "db:migrate": "turbo run db:migrate",
     "db:deploy": "turbo run db:deploy",
     "db:seed": "turbo run db:seed",
-    "db:studio": "cd packages/db && npx prisma studio"
+    "db:studio": "cd packages/db && npx prisma studio",
+    "build:hostinger": "node scripts/hostinger-production-build.cjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.62.0",
@@ -57,9 +63,6 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.1.0",
-    "@prisma/adapter-neon": "^7.7.0",
-    "google-auth-library": "^10.9.1",
-    "resend": "^6.12.2",
-    "ws": "^8.23.2"
+    "google-auth-library": "^10.9.1"
   }
 }

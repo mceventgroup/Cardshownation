@@ -1,3 +1,4 @@
+import { readStringArray } from "@/lib/db-json";
 import type { UserRole } from "@csn/db";
 import { db } from "@/lib/db";
 import { writeAuditLog } from "@/lib/audit-log";
@@ -87,7 +88,7 @@ function toDedupeRecord(show: QualityShowRecord): DedupeRecord {
     admissionPrice: show.admissionPrice,
     vendorDetails: show.vendorDetails,
     parkingInfo: show.parkingInfo,
-    categories: show.categories,
+    categories: readStringArray(show.categories),
     isFree: show.isFree,
   };
 }
@@ -237,7 +238,7 @@ export async function getDataQualityReport(now = new Date()) {
     db.auditLog.findFirst({ where: { action: LINK_SCAN_ACTION, targetType: "ShowCollection" }, orderBy: { createdAt: "desc" }, select: { details: true } }),
   ]);
   const scanLimitReached = shows.length > MAX_SCANNED_SHOWS;
-  const scannedShows = shows.slice(0, MAX_SCANNED_SHOWS) as QualityShowRecord[];
+  const scannedShows = shows.slice(0, MAX_SCANNED_SHOWS).map((show) => ({ ...show, categories: readStringArray(show.categories) }));
   const ignoredPairs = new Set(keptSeparateLogs.flatMap((log) => log.targetId ? [log.targetId] : []));
   const missingDetails: ShowQualityIssue[] = [];
   const conflicts: ShowQualityIssue[] = [];
@@ -309,8 +310,9 @@ export async function mergeQualityShows(keepId: string, removeId: string, actor:
     }
     return current;
   };
-  const mergedCategories = [...new Set([...keeper.categories, ...duplicate.categories])];
-  if (mergedCategories.length !== keeper.categories.length) changedFields.push("categories");
+  const keeperCategories = readStringArray(keeper.categories);
+  const mergedCategories = [...new Set([...keeperCategories, ...readStringArray(duplicate.categories)])];
+  if (mergedCategories.length !== keeperCategories.length) changedFields.push("categories");
   const usedFloorplanNames = new Set(keeper.floorplans.map((floorplan) => floorplan.name));
 
   await db.$transaction(async (transaction) => {

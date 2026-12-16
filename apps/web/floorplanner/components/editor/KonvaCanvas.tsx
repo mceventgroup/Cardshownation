@@ -57,6 +57,7 @@ import type { LayoutWarning, WarningSeverity } from '@floorplanner/domain/warnin
 import { getDefaultRoomId, getRoomIdForPoint, getRoomLabel, getRoomZones } from '@floorplanner/domain/room-numbering'
 import { applyRoomSplit, buildRoomSplitPreview, findRoomSegmentAtPoint } from '@floorplanner/domain/room-splitting'
 import { buildShowInventoryOptions, vendorHasInventory, rosterInventory } from '@floorplanner/lib/show-inventory'
+import { categoryMapFill, isCategoryView, vendorCategories } from '@floorplanner/lib/inventory-categories'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TYPES
@@ -194,7 +195,8 @@ export default function KonvaCanvas() {
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; tableId: string } | null>(null)
   const [hoveredTableId, setHoveredTableId] = useState<string | null>(null)
-  const panLocked = showMode || activeTool === 'hand'
+  const reviewingVendor = useEditorStore(s => s.reviewingVendor)
+  const panLocked = showMode || reviewingVendor || activeTool === 'hand'
   const setActiveTool = useEditorStore(s => s.setActiveTool)
   const [recentlyAssignedTableIds, setRecentlyAssignedTableIds] = useState<Set<string>>(new Set())
   const placementWarning = useEditorStore(s => s.placementWarning)
@@ -823,6 +825,7 @@ export default function KonvaCanvas() {
     // Right-click → context menu
     if (e.evt.button === 2) {
       e.evt.preventDefault()
+      if (activeTool === 'box-select-vendors') return
       const target = e.target
       const isTable = target.hasName('table-rect')
       if (isTable) {
@@ -843,6 +846,16 @@ export default function KonvaCanvas() {
     const isTable   = target.hasName('table-rect')
     const tableId   = isTable ? (target.id() as string) : null
     const clickedTable = tableId ? tables[tableId] ?? null : null
+
+    // Vendor box selection never starts a room/table drag or assigns a vendor.
+    if (activeTool === 'box-select-vendors') {
+      clearSelected()
+      updateSelectionState({
+        startX: canvasPos.x, startY: canvasPos.y,
+        currentX: canvasPos.x, currentY: canvasPos.y,
+      })
+      return
+    }
 
     if (clickedTable?.roomId && clickedTable.roomId !== activeRoomId) {
       setActiveRoomId(clickedTable.roomId)
@@ -1499,9 +1512,15 @@ export default function KonvaCanvas() {
 
       // Select all tables whose AABB center falls within the selection rect
       const hits: string[] = []
+      const vendorBox = useEditorStore.getState().activeTool === 'box-select-vendors'
+      const assignedIds = vendorBox ? new Set(Object.values(useEditorStore.getState().vendorAssignments).map(a => a.tableId)) : null
       for (const table of Object.values(tables)) {
-        const cx = table.x + table.width / 2
-        const cy = table.y + table.height / 2
+        if (assignedIds && !assignedIds.has(table.id)) continue
+        // In vendor mode use the visible center, including rotations about the
+        // Konva group's origin. A partial overlap alone must not clear a table.
+        const angle = vendorBox ? table.rotation * Math.PI / 180 : 0
+        const cx = table.x + table.width / 2 * Math.cos(angle) - table.height / 2 * Math.sin(angle)
+        const cy = table.y + table.width / 2 * Math.sin(angle) + table.height / 2 * Math.cos(angle)
         if (geometry.containsPoint(selRect, { x: cx, y: cy })) {
           hits.push(table.id)
         }
@@ -1520,7 +1539,7 @@ export default function KonvaCanvas() {
       ? 'canvas-pan'
       : (activeTool === 'place-table' || activeTool === 'place-row' || activeTool === 'place-door')
         ? 'canvas-place'
-        : (activeTool === 'draw-room' || activeTool === 'draw-room-circle' || activeTool === 'draw-room-freehand' || activeTool === 'split-room')
+        : (activeTool === 'box-select-vendors' || activeTool === 'draw-room' || activeTool === 'draw-room-circle' || activeTool === 'draw-room-freehand' || activeTool === 'split-room')
           ? 'canvas-place'
           : 'canvas-select'
 
@@ -1531,7 +1550,7 @@ export default function KonvaCanvas() {
     if (!table) return
 
     const stage = stageRef.current
-    if (!stage || useEditorStore.getState().showMode || useEditorStore.getState().activeTool !== 'select') return
+    if (!stage || useEditorStore.getState().showMode || useEditorStore.getState().activeVendorId || useEditorStore.getState().activeTool !== 'select') return
 
     // Calculate screen position of the table
     const screenX = table.x * stageScale + stagePos.x
@@ -1744,6 +1763,15 @@ export default function KonvaCanvas() {
     }
   }, [hasHydrated, generation, stageSize, room, tables, measurements, resetView])
 
+  // When switching vendors from a zoomed-in map, reveal every assigned table.
+  // A manual pan or zoom afterwards stays put until another vendor is chosen.
+  const reviewedId = useRef<string | null>(null)
+  useEffect(() => {
+    const id = reviewingVendor && !showMode ? activeVendorId : null
+    if (id && id !== reviewedId.current && !followFit.current) resetView()
+    reviewedId.current = id
+  }, [reviewingVendor, activeVendorId, showMode, resetView])
+
   const miniMap = useMemo(() => {
     const canvasWidth = settings.canvasWidth
     const canvasHeight = settings.canvasHeight
@@ -1777,7 +1805,7 @@ export default function KonvaCanvas() {
   const handleVendorDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault()
     const vendorId = e.dataTransfer.getData('application/x-floorplanner-vendor')
-    if (!vendorId || showMode) return
+    if (!vendorId || showMode || reviewingVendor || useEditorStore.getState().activeTool === 'box-select-vendors') return
     const rect = e.currentTarget.getBoundingClientRect()
     const canvasPos = toCanvas({ x: e.clientX - rect.left, y: e.clientY - rect.top })
       const droppedTable = tableList.find(table =>
@@ -1791,12 +1819,21 @@ export default function KonvaCanvas() {
         ? [...selectedIds].filter(tableId => Boolean(tables[tableId]))
         : [droppedTable.id]
       assignVendorToTableIds(vendorId, targetIds)
-  }, [assignVendorToTableIds, selectedIds, showMode, tableList, tables, toCanvas])
+  }, [assignVendorToTableIds, selectedIds, showMode, reviewingVendor, tableList, tables, toCanvas])
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
+  const highlightedTables = useMemo(() => !activeVendorId || showMode ? [] : tableList
+    .filter(t => assignmentMap.get(t.id)?.vendorId === activeVendorId)
+    .map(t => t.displayId).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+  [activeVendorId, showMode, tableList, assignmentMap])
+  const spotlight = highlightedTables.length > 0
   const hint = placementError ?? assignmentHint ?? placementWarning ?? (
-    activeTool === 'measure' ? (measurementPreview ? 'Choose the endpoint. Hold Shift for a straight line.' : 'Choose the start of your measurement.')
+    reviewingVendor && activeVendorId
+      ? [vendorsRecord[activeVendorId]?.companyName || vendorsRecord[activeVendorId]?.name,
+          highlightedTables.length + ' highlighted', highlightedTables.slice(0, 12).join(', ') + (highlightedTables.length > 12 ? '…' : ''), 'Esc to finish'].filter(Boolean).join(' · ')
+    : activeTool === 'box-select-vendors' ? 'Drag a box around assigned tables, then choose Clear selected assignments. Locked vendors stay assigned.'
+    : activeTool === 'measure' ? (measurementPreview ? 'Choose the endpoint. Hold Shift for a straight line.' : 'Choose the start of your measurement.')
     : activeVendorId ? 'Click a table to assign this vendor. Esc to finish.'
     : panLocked ? 'Drag to pan. Choose Select to move tables.'
     : activeTool === 'place-table' || activeTool === 'place-row'
@@ -1865,10 +1902,10 @@ export default function KonvaCanvas() {
           {tableList.map(table => {
             const assignment = assignmentMap.get(table.id)
             const sectionColor = table.sectionId ? sections[table.sectionId]?.color : undefined
-            const isHoveredVendorTable = assignment?.vendorId === hoveredVendorId
+            const isHoveredVendorTable = !spotlight && assignment?.vendorId === hoveredVendorId
             const isActiveVendorTable = assignment?.vendorId === activeVendorId
             const hoveredVendorNeedsTables = hoveredVendorId ? (vendorRemainingMap.get(hoveredVendorId) ?? 0) > 0 : false
-            const isSuggestedTarget = !table.hold && !assignment && hoveredVendorNeedsTables
+            const isSuggestedTarget = !reviewingVendor && !table.hold && !assignment && hoveredVendorNeedsTables
             const isSuggestedPremiumTarget = isSuggestedTarget && table.premium
             const assignedVendor = assignment ? vendorsRecord[assignment.vendorId] : null
             const inventoryMatch = vendorHasInventory(assignedVendor, showInventoryKey)
@@ -1877,7 +1914,9 @@ export default function KonvaCanvas() {
             const caseCount = assignedVendor?.cases ?? 0
             const caseHighlightColor = showMode && showSectionColors ? '#ea580c' : '#2563eb'
             const fillColor = showMode
-              ? showInventoryKey
+              ? showInventoryKey && isCategoryView(showInventoryKey)
+                ? categoryMapFill({ assigned: !!assignment, held: !!table.hold, categories: vendorCategories(assignedVendor) }, showInventoryKey)
+                : showInventoryKey
                 ? assignment
                   ? inventoryMatch
                     ? inventoryColor ?? '#2563eb'
@@ -1907,7 +1946,9 @@ export default function KonvaCanvas() {
                 isDuplicate={duplicateIds.has(table.id)}
                 warningSeverity={warningSeverity}
                 draftPos={draftPositions[table.id] ?? null}
-                fillColor={table.hold ? '#c4b5fd' : fillColor}
+                fillColor={spotlight && isActiveVendorTable ? '#fde047'
+                  : spotlight && (reviewingVendor || assignment) ? '#e2e8f0'
+                  : table.hold ? '#c4b5fd' : fillColor}
                 vendorName={table.hold ? 'Held' : assignmentMap.get(table.id)?.vendorName}
                 vendorCategory={assignmentMap.get(table.id)?.vendorCategory ?? null}
                 isHoveredVendor={isHoveredVendorTable}
@@ -2090,7 +2131,9 @@ export default function KonvaCanvas() {
                     top: table.y * miniMap.scale,
                     width: Math.max(2, table.width * miniMap.scale),
                     height: Math.max(2, table.height * miniMap.scale),
-                    backgroundColor: table.premium ? '#d97706' : assignmentMap.has(table.id) ? '#16a34a' : '#94a3b8',
+                    backgroundColor: spotlight
+                      ? (assignmentMap.get(table.id)?.vendorId === activeVendorId ? '#facc15' : '#cbd5e1')
+                      : table.premium ? '#d97706' : assignmentMap.has(table.id) ? '#16a34a' : '#94a3b8',
                   }}
                 />
               ))}

@@ -1,3 +1,4 @@
+import { readStringArray } from "@/lib/db-json";
 import { db } from "@/lib/db";
 
 const TCDB_CURSOR_SOURCE = "tcdb";
@@ -32,7 +33,7 @@ export async function getSeenTcdbExternalIdsByState(stateCodes: string[]) {
   }
 
   for (const row of rows) {
-    result.set(row.cursorKey, new Set(row.seenExternalIds));
+    result.set(row.cursorKey, new Set(readStringArray(row.seenExternalIds)));
   }
 
   return result;
@@ -51,7 +52,7 @@ export async function updateSeenTcdbExternalIdsForState(stateCode: string, exter
     },
   });
 
-  const mergedExternalIds = mergeSeenExternalIds(existing?.seenExternalIds ?? [], nextSeenExternalIds);
+  const mergedExternalIds = mergeSeenExternalIds(readStringArray(existing?.seenExternalIds), nextSeenExternalIds);
 
   await db.importCursor.upsert({
     where: {

@@ -1,3 +1,4 @@
+import { readStringArray } from "@/lib/db-json";
 import { db } from "@/lib/db";
 import { invalidatePublicDirectory } from "@/lib/public-directory-cache";
 import { isFixtureMode } from "@/lib/data-mode";
@@ -467,7 +468,7 @@ export async function getPromoterShowDefaults(userId: string, showId: string) {
     state: show.state,
     venueName: show.venue?.name ?? "",
     venueAddress: show.venue?.address1 ?? null,
-    categories: show.categories,
+    categories: readStringArray(show.categories),
     description: show.description,
     tableCount: show.tableCount?.toString() ?? null,
     vendorDetails: show.vendorDetails,
@@ -503,7 +504,7 @@ export async function getClaimableShow(showId: string) {
       state: show.state,
       venueName: show.venue?.name ?? "",
       venueAddress: show.venue?.address1 ?? null,
-      categories: show.categories,
+      categories: readStringArray(show.categories),
       description: show.description,
       tableCount: show.tableCount?.toString() ?? null,
       vendorDetails: show.vendorDetails,
@@ -539,7 +540,7 @@ export async function createShowClaimUpdate(userId: string, input: PromoterShowC
     where: {
       status: "PENDING",
       organizerId: user.organizer.id,
-      AND: [{ payloadJson: { path: ["claimTargetShowId"], equals: targetShow.id } }],
+      AND: [{ payloadJson: { path: "$.claimTargetShowId", equals: targetShow.id } }],
     },
     select: { id: true },
   });

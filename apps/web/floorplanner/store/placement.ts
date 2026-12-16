@@ -34,6 +34,17 @@ export function approvePlacement(state: EditorState, command: LayoutCommand, not
     return !!current && [command.prev, command.next].every(patch =>
       patch.vendorId === undefined || patch.vendorId === current.vendorId)
   }
+  if (command.type === 'CLEAR_VENDOR_ASSIGNMENTS') {
+    const assignments = command.assignments
+    if (assignments.length === 0 || new Set(assignments.map(a => a.id)).size !== assignments.length
+      || assignments.some(a => !state.tables[a.tableId] || locked(a) || !isCurrent(state, a))) return false
+    const count = assignments.length
+    const vendors = new Set(assignments.map(a => a.vendorId)).size
+    return typeof window !== 'undefined' && window.confirm(
+      `Clear assignments from ${count} selected table${count === 1 ? '' : 's'} (${vendors} vendor${vendors === 1 ? '' : 's'})?
+
+Only these table assignments will be removed. Tables, vendor bookings, and assignments outside the selection will stay. Undo restores the entire batch.`)
+  }
   if (command.type === 'CLEAR_VENDOR_ASSIGNMENT') {
     return !locked(command.assignment) && isCurrent(state, command.assignment) && approve(['Clear table ' + describe(command.assignment) + '?'])
   }

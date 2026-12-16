@@ -1,0 +1,542 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../generated/prisma-client"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  FAN
+  MODERATOR
+  ORGANIZER
+  ADMIN
+}
+
+enum ShowStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum SubmissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OrganizerModerationStatus {
+  NEW
+  TRUSTED
+  BLOCKED
+}
+
+enum SourceType {
+  MANUAL
+  SUBMITTED
+  IMPORTED
+}
+
+// ─── Models ───────────────────────────────────────────────────────────────────
+
+model User {
+  mapResponses      MapResponse[]
+  id                String     @id @default(cuid())
+  name              String? @db.LongText
+  email             String     @unique @db.VarChar(320)
+  phone             String? @db.LongText
+  city              String? @db.LongText
+  state             String? @db.LongText
+  passwordHash      String? @db.LongText
+  sessionVersion    Int        @default(1)
+  role              UserRole   @default(FAN)
+  floorplannerAccessGranted Boolean @default(false)
+  emailVerifiedAt   DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+  savedShows        SavedShow[]
+  reports           ShowReport[]
+  moderatedSubmissions ShowSubmission[] @relation("SubmissionReviewer")
+  subscriptions     UserStateSubscription[]
+  favoriteOrganizers UserFavoriteOrganizer[]
+  auditLogs         AuditLog[] @relation("AuditActor")
+  organizer         Organizer?
+  verificationTokens EmailVerificationToken[]
+  passwordResetTokens PasswordResetToken[]
+  authIdentities    AuthIdentity[]
+  floorplannerSubscription FloorplannerSubscription?
+  billingWebhookEvents BillingWebhookEvent[]
+}
+
+model AuthIdentity {
+  id              String   @id @default(cuid())
+  userId          String
+  provider        String
+  providerSubject String
+  providerEmail   String? @db.VarChar(320)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  lastUsedAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerSubject])
+  @@unique([provider, userId])
+  @@index([userId])
+}
+
+model EmailVerificationToken {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+}
+
+model RateLimitBucket {
+  id           String   @id @default(cuid())
+  scope        String
+  key          String @db.VarChar(512)
+  attemptCount Int      @default(0)
+  windowStart  DateTime
+  blockedUntil DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([scope, key])
+  @@index([blockedUntil])
+}
+
+model FloorplannerSubscription {
+  id                   String   @id @default(cuid())
+  userId               String   @unique
+  stripeCustomerId     String   @unique
+  stripeSubscriptionId String   @unique
+  stripePriceId        String
+  status               String
+  cancelAtPeriodEnd    Boolean  @default(false)
+  currentPeriodEnd     DateTime?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, currentPeriodEnd])
+}
+
+model BillingWebhookEvent {
+  id          String   @id
+  type        String
+  userId      String?
+  processedAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([type, processedAt])
+  @@index([userId, processedAt])
+}
+
+model EmailSuppression {
+  id        String   @id @default(cuid())
+  email     String   @unique @db.VarChar(320)
+  reason    String @db.LongText
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Organizer {
+  id           String   @id @default(cuid())
+  name         String @db.LongText
+  email        String? @db.VarChar(320)
+  publicEmail  String? @db.VarChar(320)
+  publicEmailConsentAt DateTime?
+  websiteUrl   String? @db.LongText
+  facebookUrl  String? @db.LongText
+  instagramUrl String? @db.LongText
+  verified     Boolean  @default(false)
+  moderationStatus OrganizerModerationStatus @default(NEW)
+  floorplanEnabled Boolean @default(false)
+  userId       String?  @unique
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  shows        Show[]
+  approvals    OrganizerApproval[]
+  followers    UserFavoriteOrganizer[]
+  submissions  ShowSubmission[]
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([email])
+  @@index([moderationStatus])
+}
+
+model OrganizerApproval {
+  id                String   @id @default(cuid())
+  organizerId       String
+  city              String
+  state             String
+  autoApprove       Boolean  @default(false)
+  reviewEvery       Int      @default(4)
+  approvedShowCount Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  organizer Organizer @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+
+  @@unique([organizerId, city, state])
+  @@index([state, city])
+}
+
+model Venue {
+  id          String   @id @default(cuid())
+  name        String @db.VarChar(350)
+  address1    String @db.LongText
+  address2    String? @db.LongText
+  city        String
+  state       String   // 2-letter state code e.g. "TX"
+  postalCode  String? @db.LongText
+  latitude    Float?
+  longitude   Float?
+  parkingInfo String? @db.LongText
+  loadInInfo  String? @db.LongText
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  shows       Show[]
+  floorplans  ShowFloorplan[]
+
+  @@unique([name, city, state], name: "name_city_state")
+  @@index([state])
+  @@index([city, state])
+}
+
+model Show {
+  id                  String     @id @default(cuid())
+  title               String @db.LongText
+  slug                String     @unique @db.VarChar(512)
+  dedupeKey           String?    @unique @db.VarChar(700)
+  description         String? @db.LongText
+  status              ShowStatus @default(PENDING)
+  sourceType          SourceType @default(SUBMITTED)
+  timezone            String     @default("America/Chicago") @db.LongText
+  startDate           DateTime
+  endDate             DateTime
+  startTimeLabel      String? @db.LongText // e.g. "9:00 AM"
+  endTimeLabel        String? @db.LongText // e.g. "4:00 PM"
+  city                String
+  state               String     // 2-letter code
+  isFree              Boolean    @default(false)
+  admissionPrice      String? @db.LongText
+  admissionNotes      String? @db.LongText
+  tableCount          Int?
+  vendorDetails       String? @db.LongText
+  estimatedAttendance Int?
+  flyerImageUrl       String? @db.LongText
+  websiteUrl          String? @db.LongText
+  facebookUrl         String? @db.LongText
+  ticketUrl           String? @db.LongText
+  parkingInfo         String? @db.LongText
+  loadInInfo          String? @db.LongText
+  venueNotes          String? @db.LongText
+  categories          Json
+  lastVerifiedAt      DateTime?
+  expiresAt           DateTime?
+  viewCount           Int        @default(0)
+  favoriteCount       Int        @default(0)
+  featuredRank        Int?
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+  organizerId         String?
+  venueId             String?
+
+  organizer Organizer? @relation(fields: [organizerId], references: [id])
+  venue     Venue?     @relation(fields: [venueId], references: [id])
+  savedBy   SavedShow[]
+  reports   ShowReport[]
+  tags      ShowTag[]
+  floorplans ShowFloorplan[]
+
+  @@index([state, status, startDate])
+  @@index([city, state, status])
+  @@index([slug])
+  @@index([startDate, status])
+  @@index([status, featuredRank])
+}
+
+model ShowFloorplan {
+  id         String   @id @default(cuid())
+  showId      String
+  venueId     String?
+  name        String @db.VarChar(255)
+  dataJson    Json
+  revision    Int      @default(1)
+  tableCount  Int      @default(0)
+  vendorCount Int      @default(0)
+  createdById String?
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  show  Show  @relation(fields: [showId], references: [id], onDelete: Cascade)
+  venue Venue? @relation(fields: [venueId], references: [id], onDelete: SetNull)
+
+  @@index([showId, updatedAt])
+  @@index([venueId])
+  @@unique([showId, name])
+}
+
+model SavedShow {
+  id        String   @id @default(cuid())
+  userId    String
+  showId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  show Show @relation(fields: [showId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, showId])
+}
+
+model ShowSubmission {
+  id             String           @id @default(cuid())
+  submitterName  String @db.LongText
+  submitterEmail String @db.VarChar(320)
+  organizerId   String?
+  dedupeKey     String? @db.VarChar(700)
+  payloadJson    Json
+  status         SubmissionStatus @default(PENDING)
+  notes          String? @db.LongText
+  reviewerId     String?
+  reviewerRole   UserRole?
+  reviewedShowId String?          // linked Show id after approval
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  reviewer User? @relation("SubmissionReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  organizer Organizer? @relation(fields: [organizerId], references: [id], onDelete: SetNull)
+
+  @@index([organizerId, status, createdAt])
+  @@index([dedupeKey, status])
+}
+
+model ModerationDigestDelivery {
+  id             String   @id @default(cuid())
+  recipientEmail String @db.VarChar(320)
+  slotKey        String
+  pendingCount   Int
+  sentAt         DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([recipientEmail, slotKey])
+  @@index([slotKey, sentAt])
+}
+
+model ShowReport {
+  id        String   @id @default(cuid())
+  showId    String
+  userId    String?
+  reason    String @db.LongText
+  details   String? @db.LongText
+  createdAt DateTime @default(now())
+
+  show Show  @relation(fields: [showId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+model ShowTag {
+  id     String @id @default(cuid())
+  showId String
+  label  String
+
+  show Show @relation(fields: [showId], references: [id], onDelete: Cascade)
+
+  @@unique([showId, label])
+  @@index([label])
+}
+
+model ImportLog {
+  id           String   @id @default(cuid())
+  source       String   // "eventbrite", "facebook", etc.
+  imported     Int
+  skipped      Int
+  errors       Int
+  errorDetails String? @db.LongText
+  createdAt    DateTime @default(now())
+
+  @@index([source, createdAt])
+}
+
+model ImportCursor {
+  id              String   @id @default(cuid())
+  source          String
+  scope           String
+  cursorKey       String
+  seenExternalIds Json
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([source, scope, cursorKey])
+  @@index([source, scope, updatedAt])
+}
+
+model AutoImportSource {
+  id            String   @id @default(cuid())
+  name          String @db.LongText
+  url           String   @unique @db.VarChar(768)
+  city          String? @db.LongText
+  state         String? @db.LongText
+  organizerName String? @db.LongText
+  categories    Json
+  facebookUrl   String? @db.LongText
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([active, createdAt])
+}
+
+model UserStateSubscription {
+  id           String   @id @default(cuid())
+  userId       String
+  stateCode    String
+  emailEnabled Boolean  @default(true)
+  textEnabled  Boolean  @default(false)
+  pushEnabled  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, stateCode])
+  @@index([stateCode])
+}
+
+model UserFavoriteOrganizer {
+  id          String   @id @default(cuid())
+  userId      String
+  organizerId String
+  createdAt   DateTime @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizer Organizer @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizerId])
+  @@index([organizerId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actorRole  UserRole?
+  action     String
+  targetType String
+  targetId   String?
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([action, createdAt])
+  @@index([targetType, targetId])
+  @@index([actorId, createdAt])
+}
+
+model FacebookRoundupPost {
+  id        String   @id @default(cuid())
+  pageId    String
+  state     String
+  rangeStart String
+  rangeEnd   String
+  message   String @db.LongText
+  status    String   @default("PUBLISHING") @db.LongText
+  postId    String?
+  error     String? @db.LongText
+  actorId   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([pageId, state, rangeStart, rangeEnd])
+  @@index([pageId, createdAt])
+}
+
+// State directory table — seeded once, drives /card-shows/[state] pages
+model State {
+  id       String  @id // 2-letter code: "TX", "CA", etc.
+  name     String @db.LongText
+  slug     String  @unique // "texas", "california", etc.
+  seoBlurb String? @db.LongText // short intro paragraph for state pages
+}
+
+model MapListing {
+  id          String @id @db.Char(64)
+  layoutId    String
+  layout      PersonalFloorplan @relation(fields: [layoutId], references: [id], onDelete: Cascade)
+  vendorKey   String @db.Char(20)
+  email       String @db.VarChar(320)
+  active      Boolean @default(true)
+  details     Json?
+  confirmedAt DateTime?
+  responses   MapResponse[]
+
+  @@index([layoutId, active, vendorKey])
+}
+
+model MapResponse {
+  listingId  String @db.Char(64)
+  listing    MapListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verdict    String @db.VarChar(12)
+  answeredAt DateTime @updatedAt
+
+  @@id([listingId, userId])
+  @@index([userId])
+}
+
+model PersonalFloorplan {
+  listings    MapListing[]
+  id          String   @id
+  name        String   @db.Text
+  data        Json
+  revision    Int      @default(1)
+  tableCount  Int      @default(0) @map("table_count")
+  vendorCount Int      @default(0) @map("vendor_count")
+  ownerUserId String?  @map("owner_user_id")
+  ownerRole   String?  @map("owner_role")
+  collaborators Json   @default("[]")
+  publicKey String? @unique(map: "floorplanner_public_key_idx") @map("public_key") @db.VarChar(36)
+  publishedMap Json? @map("published_map")
+  publishedRevision Int? @map("published_revision")
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(6)
+  savedAt     DateTime @default(now()) @map("saved_at") @db.DateTime(6)
+
+  @@index([ownerUserId, ownerRole, savedAt], map: "floorplanner_cloud_layouts_owner_idx")
+  @@map("floorplanner_cloud_layouts")
+}
+
+// Hostinger-only media. Imported separately from the PostgreSQL records.
+model FlyerAsset {
+  hash      String   @id @db.Char(64)
+  content   Bytes    @db.MediumBlob
+  createdAt DateTime @default(now())
+}

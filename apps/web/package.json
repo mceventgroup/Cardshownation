@@ -4,15 +4,13 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "prisma generate --schema=../../packages/db/prisma/schema.prisma && next build --webpack",
+    "build": "prisma generate --schema=../../packages/db/prisma/mariadb/schema.prisma && next build --webpack",
     "vercel-build": "node scripts/vercel-build.mjs",
     "start": "next start",
     "lint": "eslint . --ext .js,.ts,.tsx --max-warnings=0"
   },
   "dependencies": {
     "@csn/db": "*",
-    "@neondatabase/serverless": "0.10.0",
-    "@prisma/adapter-neon": "5.22.0",
     "@prisma/client": "5.22.0",
     "@vercel/analytics": "^2.0.1",
     "@vercel/blob": "^2.3.3",
@@ -31,12 +29,10 @@
     "react-konva": "19.2.0",
     "react-reconciler": "0.33.0",
     "read-excel-file": "^9.3.10",
-    "resend": "^6.12.2",
     "sharp": "^0.35.6",
     "stripe": "^22.4.0",
     "tailwind-merge": "^2.5.2",
     "undici": "^6.29.2",
-    "ws": "^8.23.2",
     "zustand": "^5.0.3"
   },
   "devDependencies": {

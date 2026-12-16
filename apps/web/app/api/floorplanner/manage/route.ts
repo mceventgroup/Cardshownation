@@ -1,11 +1,12 @@
 import { NextRequest,NextResponse } from 'next/server'
+import { showDates } from '@floorplanner/domain/inventory'
 import { db } from '@/lib/db'
 import { readJsonBodyLimited } from '@/lib/request-json'
 import { getFloorplannerWorkspaceSession } from '@/lib/floorplanner-workspace-auth'
 import { enforceFloorplannerMutationRateLimit } from '@/lib/floorplanner-rate-limit'
 import { matchesWorkspace } from '@floorplanner/lib/runtime'
 import { authorizeCloudRequest,isCloudSessionConfigured } from '@floorplanner/lib/server/cloud-auth'
-import { ensureCloudLayoutsTable,isCloudSaveConfigured,sharing,setCollaborator,publishLayout,unpublishLayout } from '@floorplanner/lib/server/cloud-layout-store'
+import { isCloudSaveConfigured,sharing,setCollaborator,publishLayout,unpublishLayout } from '@floorplanner/lib/server/cloud-layout-store'
 
 function fail(error:string,status=400) {return NextResponse.json({error},{status})}
 
@@ -16,12 +17,11 @@ export async function POST(req:NextRequest) {
     return fail('Sign back in to this workspace.',401)
   const limit=await enforceFloorplannerMutationRateLimit(session.user.id)
   if (limit) return limit
-  const body=await readJsonBodyLimited<{id:string;action:string;revision?:number;email?:string;staff?:string}>(req,2048).catch(()=>null)
+  const body=await readJsonBodyLimited<{id:string;action:string;revision?:number;email?:string;staff?:string;start?:string;end?:string}>(req,2048).catch(()=>null)
   if (!body || typeof body.id!=='string' || !body.id || body.id.length>200) return fail('Choose a saved layout.')
   const {id,action,revision}=body
   const owner={userId:session.user.id,role:session.role,maxCloudProjects:session.maxCloudProjects}
   try {
-    await ensureCloudLayoutsTable()
     const current=await sharing(id,owner)
     if(!current) return fail('Only the owner of this account layout can publish or manage access.',403)
     switch(action) {
@@ -37,10 +37,13 @@ export async function POST(req:NextRequest) {
         if (typeof body.staff!=='string' || !current.collaborators.includes(body.staff)) return fail('Select an existing staff member.')
         await setCollaborator(id,owner,body.staff,false)
         break
-      case 'publish':
-        if (!revision || revision!==current.revision || !await publishLayout(id,owner,revision,current.public_key))
+      case 'publish': {
+        const dates=showDates(body.start,body.end)
+        if((body.start!==undefined||body.end!==undefined)&&!dates) return fail('Choose valid show dates up to seven days apart, including the first day.')
+        if (!revision || revision!==current.revision || !await publishLayout(id,owner,revision,current.public_key,dates??undefined))
           return fail('The saved map changed. Reopen the account copy and review it again.',409)
         break
+      }
       case 'unpublish': await unpublishLayout(id,owner);break
       default: return fail('Unknown action.')
     }

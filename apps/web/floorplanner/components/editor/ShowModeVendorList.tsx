@@ -5,6 +5,7 @@ import { useEditorStore, selectShowInventoryKey, selectTables, selectVendorAssig
 import { resolveVendorBuckets } from '@floorplanner/lib/vendor-resolution'
 import { compressTableLabels } from '@floorplanner/lib/table-ranges'
 import { buildShowInventoryOptions, parseInventoryTags, vendorHasInventory } from '@floorplanner/lib/show-inventory'
+import { CATEGORY_MAP_KEY, CATEGORY_STYLES, colorCategory, selectedCategory, vendorCategories } from '@floorplanner/lib/inventory-categories'
 
 export default function ShowModeVendorList() {
   const vendors = useEditorStore(selectVendors)
@@ -23,6 +24,7 @@ export default function ShowModeVendorList() {
         name: bucket.displayName,
         inventory: parseInventoryTags(bucket.vendor?.inventory),
         cases: bucket.vendor?.cases ?? 0,
+        category: colorCategory(vendorCategories(bucket.vendor)),
         inventoryMatch: vendorHasInventory(bucket.vendor, selectedInventoryKey),
         labels: bucket.assignments
           .map(assignment => tables[assignment.tableId]?.displayId ?? tables[assignment.tableId]?.label ?? assignment.tableId)
@@ -33,7 +35,8 @@ export default function ShowModeVendorList() {
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
   }, [assignments, selectedInventoryKey, tables, vendors])
 
-  const selectedInventoryColor = selectedInventoryKey ? inventoryColorMap.get(selectedInventoryKey) ?? '#2563eb' : null
+  const category = selectedCategory(selectedInventoryKey)
+  const selectedInventoryColor = category ? CATEGORY_STYLES[category].color : selectedInventoryKey && selectedInventoryKey !== CATEGORY_MAP_KEY ? inventoryColorMap.get(selectedInventoryKey) ?? '#2563eb' : null
 
   return (
     <aside className="absolute inset-y-0 left-0 z-20 flex h-full w-[min(320px,100%)] shrink-0 flex-col border-r border-slate-200 bg-white md:static">
@@ -52,11 +55,12 @@ export default function ShowModeVendorList() {
               <div key={row.id} className="grid grid-cols-[minmax(0,1fr)_72px] gap-3 px-4 py-3 text-sm">
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-2">
+                    {selectedInventoryKey === CATEGORY_MAP_KEY && <span className="h-2.5 w-2.5 shrink-0 rounded-full" title={CATEGORY_STYLES[row.category].label} style={{ backgroundColor: CATEGORY_STYLES[row.category].color }}/>}
                     {selectedInventoryColor && <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: selectedInventoryColor }} />}
                     <div className="truncate font-medium text-slate-900">{row.name}</div>
                     {row.cases > 0 && <span className="shrink-0 text-[11px] font-semibold text-blue-700">Cases {row.cases}</span>}
                   </div>
-                  {!selectedInventoryKey && row.inventory.length > 0 && (
+                  {(!selectedInventoryKey || selectedInventoryKey === CATEGORY_MAP_KEY) && row.inventory.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-slate-500">
                       {row.inventory.slice(0, 4).map((label, index) => (
                         <span key={label} className="inline-flex items-center gap-1">

@@ -11,6 +11,8 @@ import { hasPendingEditorChanges } from '@floorplanner/lib/editor-save-state'
 import { loadFromLocalStorage } from '@floorplanner/lib/persistence'
 import { configureFloorplannerRuntime } from '@floorplanner/lib/runtime'
 import { buildShowInventoryOptions } from '@floorplanner/lib/show-inventory'
+import { CATEGORY_MAP_KEY, CATEGORY_STYLES, isCategoryView, selectedCategory, vendorCategories } from '@floorplanner/lib/inventory-categories'
+import CategoryMapControls from '../CategoryMapControls'
 import type { FloorplanEditorPageProps } from '@/app/floorplanner/editor-page'
 import Toolbar from './Toolbar'
 import { WorkspaceInspector } from './WorkspaceTools'
@@ -109,6 +111,12 @@ export default function EditorShell({
     () => inventoryOptions.find(option => option.key === showInventoryKey) ?? null,
     [inventoryOptions, showInventoryKey],
   )
+  const categoryMapTables = useMemo(() => {
+    const byTable = new Map(Object.values(assignments).map(a => [a.tableId, a.vendorId]))
+    return Object.values(tables).map(t => ({ assigned: byTable.has(t.id), held: !!t.hold, categories: vendorCategories(vendors[byTable.get(t.id) ?? '']) }))
+  }, [tables, assignments, vendors])
+  const activeCategory = selectedCategory(showInventoryKey)
+  const categoryLabel = showInventoryKey === CATEGORY_MAP_KEY ? 'Category map' : activeCategory ? CATEGORY_STYLES[activeCategory].label : null
   const [presentationPanel, setPresentationPanel] = useState<'display' | 'vendors' | null>(null)
   const [checkIn,setCheckIn]=useState(false)
   const [showHelp, setShowHelp] = useState(false)
@@ -249,6 +257,10 @@ export default function EditorShell({
           <span className="hidden min-w-0 flex-1 truncate px-2 text-sm sm:block">{settings.eventName}</span>
           <button className="rounded-lg border border-slate-600 px-3 py-2 hover:bg-slate-800" onClick={()=>setCheckIn(true)}>Check-in</button>
           {checkIn && <ShowDesk day close={()=>setCheckIn(false)}/>}
+          <button aria-pressed={isCategoryView(showInventoryKey)} onClick={() => {
+            setShowInventoryKey(isCategoryView(showInventoryKey) ? null : CATEGORY_MAP_KEY)
+            setPresentationPanel(null)
+          }} className="rounded-lg px-3 py-2 hover:bg-slate-800 aria-pressed:bg-blue-600">Category map</button>
           <button aria-pressed={presentationPanel === 'display'} onClick={() => setPresentationPanel(presentationPanel === 'display' ? null : 'display')} className="rounded-lg px-3 py-2 hover:bg-slate-800 aria-pressed:bg-blue-600">Show tools</button>
           <button aria-pressed={presentationPanel === 'vendors'} onClick={() => setPresentationPanel(presentationPanel === 'vendors' ? null : 'vendors')} className="rounded-lg px-3 py-2 hover:bg-slate-800 aria-pressed:bg-blue-600">Vendors</button>
         </div>
@@ -259,6 +271,8 @@ export default function EditorShell({
           navigation={navigation}
         />
       )}
+      {showMode && showInventoryKey && isCategoryView(showInventoryKey) &&
+        <CategoryMapControls tables={categoryMapTables} value={showInventoryKey} onChange={setShowInventoryKey}/>}
       <div ref={workspace} className="min-h-0 flex-1 overflow-hidden [overflow-anchor:none]">
         <div className="relative flex h-full flex-row overflow-hidden">
           {showMode && presentationPanel === 'display' && (
@@ -307,7 +321,7 @@ export default function EditorShell({
               onToggleSectionColors={setShowSectionColors}
               inventoryOptions={inventoryOptions}
               selectedInventoryKey={showInventoryKey}
-              selectedInventoryLabel={selectedInventoryOption?.label ?? null}
+              selectedInventoryLabel={categoryLabel ?? selectedInventoryOption?.label ?? null}
               onSelectInventoryKey={setShowInventoryKey}
               onClose={() => setPresentationPanel(null)}
             />

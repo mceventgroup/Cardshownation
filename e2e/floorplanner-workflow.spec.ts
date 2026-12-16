@@ -1,16 +1,12 @@
 import { expect, test } from "@playwright/test";
 
 async function openEditor(page: import("@playwright/test").Page, url = "/floorplanner/test-workspace") {
-  await page.goto(url);
   const essentialCookies = page.getByRole("button", { name: "Essential only" });
+  // The cookie dialog may hydrate after the editor, including during the first click.
+  await page.addLocatorHandler(essentialCookies, () => essentialCookies.click(), { times: 1 });
+  await page.goto(url);
   const startButton = page.getByRole("button", { name: "Start Editing" });
   const projectButton = page.getByRole("button", { name: "Project" });
-  await expect.poll(async () => (
-    await essentialCookies.isVisible() || await startButton.isVisible() || await projectButton.isVisible()
-  ), {
-    timeout: 15_000,
-  }).toBe(true);
-  if (await essentialCookies.isVisible()) await essentialCookies.click();
   await expect.poll(async () => await startButton.isVisible() || await projectButton.isVisible(), {
     timeout: 15_000,
   }).toBe(true);
@@ -415,6 +411,69 @@ test('inventory filters combine with premium and a vacant table accepts a tier m
   await page.getByRole('button', {name:'Undo', exact:true}).click();
   await expect(results.filter({hasText:'Graded Sports Cards'})).toContainText('0/1 assigned');
   expect(prompts).toEqual([]);
+});
+
+test('reviewing an assigned vendor highlights separated tables without changing bookings', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 920 });
+  const { DEFAULT_SETTINGS } = await import('../apps/web/floorplanner/lib/defaults');
+  await page.addInitScript(settings => {
+    const vendors = Object.fromEntries(['River', 'Hill'].map((name, i) => [name, {
+      id: name, name, tablesNeeded: i ? 1 : 2, premium: false, category: null, paymentStatus: 'unknown', notes: null, cases: 0,
+    }]));
+    const tables = Object.fromEntries(Array.from({ length: 5 }, (_, i) => ['t' + i, {
+      id:'t' + i, roomId:'R1', tableNumber:i+1, displayId:String(i+1), label:String(i+1), labelOverridden:false,
+      x:80+i*120, y:80, width:96, height:30, rotation:0, shape:'rectangle', rowId:null, sectionId:null, order:i, premium:false,
+    }]));
+    const vendorAssignments = Object.fromEntries(['River','Hill','River'].map((name,i) => ['a'+i,{
+      id:'a'+i, tableId:'t'+i, layoutId:'draft', vendorId:name, vendorName:name, vendorCategory:null,
+      colorOverride:null, notes:null, paymentStatus:'unknown', importSessionId:null,
+    }]));
+    localStorage.setItem('floorplanner:e2e-floorplanner:layout', JSON.stringify({version:1, savedAt:new Date().toISOString(),
+      data:{tables, rows:{}, sections:{}, vendors, vendorAssignments, doors:{}, backgroundImages:{}, settings, room:null}}));
+  }, DEFAULT_SETTINGS);
+  await openEditor(page);
+  const button = (name: string) => page.getByRole('button', {name, exact:true});
+  await button('Vendors').click();
+  const vendors = page.getByLabel('Vendor results');
+  const river = vendors.getByRole('button', {name:/River/});
+  const dialogs: string[] = [];
+  page.on('dialog', async d => { dialogs.push(d.message()); await d.dismiss(); });
+  await river.click();
+  const highlighted = page.getByText(/River.*2 highlighted.*1, 3/);
+  await expect(highlighted).toBeVisible();
+  await expect(button('Edit assignments')).toBeVisible();
+  const canvas = page.locator('.konvajs-content');
+  // Count yellow table interiors along a horizontal line through this fixture.
+  const highlightedRuns = () => canvas.locator('canvas').evaluateAll(nodes => nodes.reduce((total, node) => {
+    const el = node as HTMLCanvasElement;
+    const context = el.getContext('2d')!;
+    const line = context.getImageData(0, Math.floor(el.height/2), el.width, 1).data;
+    let count = 0, last = -100;
+    for (let i = 0; i < line.length; i += 4) {
+      if (line[i] === 253 && line[i+1] === 224 && line[i+2] === 71) {
+        if (i / 4 - last > 32) count++;
+        last = i / 4;
+      }
+    }
+    return total + count;
+  }, 0));
+  await expect.poll(highlightedRuns).toBe(2);
+  await canvas.click();
+  await expect(river).toContainText('2/2 assigned');
+  expect(dialogs).toEqual([]);
+  await vendors.getByRole('button', {name:/Hill/}).click();
+  await expect.poll(highlightedRuns).toBe(1);
+  await button('Done').click();
+  await expect.poll(highlightedRuns).toBe(0);
+  await button('Full roster').click();
+  await button('Show tables for River').click();
+  await expect(highlighted).toBeVisible();
+  await button('Edit assignments').click();
+  await expect(highlighted).toBeHidden();
+  await expect(button('Show tables')).toBeVisible();
+  await button('Show tables').click();
+  await page.keyboard.press('Escape');
+  await expect.poll(highlightedRuns).toBe(0);
 });
 
 test('vendor sidebar preserves filters and sorting while the map stays full height', async ({ page }) => {

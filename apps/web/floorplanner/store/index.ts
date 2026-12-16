@@ -98,7 +98,7 @@ function createDocumentHash(slice: DocumentSlice): string {
 // TYPES
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type ActiveTool = 'select' | 'hand' | 'place-table' | 'place-row' | 'draw-room' | 'draw-room-circle' | 'draw-room-freehand' | 'split-room' | 'place-door' | 'measure'
+export type ActiveTool = 'select' | 'hand' | 'box-select-vendors' | 'place-table' | 'place-row' | 'draw-room' | 'draw-room-circle' | 'draw-room-freehand' | 'split-room' | 'place-door' | 'measure'
 export type WorkspaceTab = 'venue' | 'tables' | 'vendors' | 'review'
 export type WorkspacePanel = 'room' | 'doors' | 'zones' | 'plan' | 'settings' | 'edit' | 'numbering' | 'measure' | 'roster' | 'cases' | 'checks'
 
@@ -108,9 +108,12 @@ const initialPanels: Record<WorkspaceTab, WorkspacePanel | null> = {
 
 // Interaction state is transient. Keep selections for editing or bulk assignment.
 function stopInteraction(state: EditorState) {
+  // Never carry a vendor-only selection into a physical table editing tool.
+  if (state.activeTool === 'box-select-vendors') state.selectedIds = new Set()
   state.activeTool = 'select'
   state.repeatPlacement = false
   state.activeVendorId = null
+  state.reviewingVendor = false
   state.placementWarning = null
   state.hoveredVendorId = null
   state.doorPlacementConfig = null
@@ -174,6 +177,7 @@ export interface EditorState {
   setRepeatPlacement: (repeat: boolean) => void
   finishPlacement: (ids: string[]) => void
   placementWarning: string | null
+  reviewingVendor: boolean
   activeVendorId: VendorId | null   // vendor being assigned to tables
   hoveredVendorId: VendorId | null  // vendor hovered in roster for canvas emphasis
   selectedDoorId: string | null     // door selected for editing
@@ -231,7 +235,8 @@ export interface EditorState {
   addVendor: (vendor: Vendor) => void
   updateVendor: (id: VendorId, updates: Partial<Omit<Vendor, 'id'>>) => void
   removeVendor: (id: VendorId) => void
-  setActiveVendor: (id: VendorId | null) => void
+  clearSelectedVendorAssignments: () => boolean
+  setActiveVendor: (id: VendorId | null, mode?: 'auto' | 'assign' | 'review') => void
   setHoveredVendor: (id: VendorId | null) => void
   setSelectedDoor: (id: string | null) => void
   setSelectedSegmentId: (id: RoomSegmentId | null) => void
@@ -317,6 +322,7 @@ export const useEditorStore = create<EditorState>()(
     workspacePanel: null,
     repeatPlacement: false,
     placementWarning: null,
+    reviewingVendor: false,
     activeVendorId: null,
     hoveredVendorId: null,
     selectedDoorId: null,
@@ -395,7 +401,7 @@ export const useEditorStore = create<EditorState>()(
       let warning: string | null = null
       if (!approvePlacement(get(), command, message => { warning = message })) return false
       if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined' &&
-        ['APPLY_IMPORT','REMOVE_VENDORS','BATCH_ASSIGN_VENDORS','DELETE_TABLES','DELETE_ROW'].includes(command.type)
+        ['APPLY_IMPORT','REMOVE_VENDORS','BATCH_ASSIGN_VENDORS','CLEAR_VENDOR_ASSIGNMENTS','DELETE_TABLES','DELETE_ROW'].includes(command.type)
         && !(command.type === 'APPLY_IMPORT' && !command.createdVendors.length && command.changes?.length === 1 && !get().importSession)) {
         const slice = extractDocumentSlice(get())
         void checkpoint(slice, slice.settings.eventName + ' · before ' + command.type.toLowerCase().replaceAll('_',' '))
@@ -430,6 +436,7 @@ export const useEditorStore = create<EditorState>()(
         applyCommand(state, command)
         if (command.type === 'REMOVE_VENDORS') {
           state.activeVendorId = null
+          state.reviewingVendor = false
           state.hoveredVendorId = null
         }
         if (command.type === 'UPDATE_SETTINGS' && ('defaultTableWidth' in command.next || 'defaultTableHeight' in command.next || 'defaultTableShape' in command.next)) {
@@ -482,6 +489,7 @@ export const useEditorStore = create<EditorState>()(
         reverseCommand(state, command)
         if (command.type === 'APPLY_IMPORT') {
           state.activeVendorId = null
+          state.reviewingVendor = false
           state.hoveredVendorId = null
         }
         for (const change of command.autoNumberingChanges ?? []) {
@@ -509,6 +517,7 @@ export const useEditorStore = create<EditorState>()(
         applyCommand(state, command)
         if (command.type === 'REMOVE_VENDORS') {
           state.activeVendorId = null
+          state.reviewingVendor = false
           state.hoveredVendorId = null
         }
         for (const change of command.autoNumberingChanges ?? []) {
@@ -587,7 +596,11 @@ export const useEditorStore = create<EditorState>()(
         const doorConfig = state.doorPlacementConfig
         stopInteraction(state)
         state.activeTool = tool
-        if (tool === 'place-table' || tool === 'place-row' || tool === 'measure') {
+        if (tool === 'box-select-vendors') {
+          state.workspaceTab = 'vendors'
+          state.workspacePanel = null
+          state.selectedIds = new Set()
+        } else if (tool === 'place-table' || tool === 'place-row' || tool === 'measure') {
           state.workspaceTab = 'tables'
           state.workspacePanel = tool === 'measure' ? 'measure' : null
         } else if (tool === 'place-door') {
@@ -756,6 +769,17 @@ export const useEditorStore = create<EditorState>()(
       })
     },
 
+    clearSelectedVendorAssignments() {
+      const state = get()
+      if (state.activeTool !== 'box-select-vendors' || state.showMode) return false
+      const assignments = Object.values(state.vendorAssignments).filter(a =>
+        state.selectedIds.has(a.tableId) && state.tables[a.tableId] && !state.vendors[a.vendorId]?.locked)
+      if (!assignments.length) return false
+      const applied = state.dispatch({ type: 'CLEAR_VENDOR_ASSIGNMENTS', assignments, timestamp: Date.now() })
+      if (applied) state.clearSelected()
+      return applied
+    },
+
     removeVendor(id) {
       const { vendors, vendorAssignments, dispatch } = get()
       if (!vendors[id]) return
@@ -765,7 +789,7 @@ export const useEditorStore = create<EditorState>()(
       })
     },
 
-    setActiveVendor(id) {
+    setActiveVendor(id, mode = 'auto') {
       set(state => {
         if (id) {
           stopInteraction(state)
@@ -773,6 +797,11 @@ export const useEditorStore = create<EditorState>()(
         }
         state.placementWarning = null
         state.activeVendorId = id
+        const vendor = id && state.vendors[id]
+        const count = vendor ? Object.values(state.vendorAssignments).filter(a => a.vendorId === id && state.tables[a.tableId]).length : 0
+        // Decide on roster selection, not on each placement. Keep an ongoing assignment session intact.
+        state.reviewingVendor = !!vendor && (vendor.locked === true ||
+          (count > 0 && (mode === 'review' || (mode === 'auto' && count >= vendor.tablesNeeded))))
       })
     },
 

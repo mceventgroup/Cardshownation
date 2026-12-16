@@ -9,7 +9,7 @@ function stub(t: TestContext, target: any, key: string, implementation: (...args
   return { mock: { callCount: () => calls } };
 }
 
-process.env.DATABASE_URL = "postgresql://user@localhost:5432/csn";
+process.env.DATABASE_URL = "mysql://user@127.0.0.1:3306/csn";
 process.env.CSN_DATA_MODE = "live";
 process.env.CRON_SECRET = "test-local-import-secret";
 const load = async () => ({ route: await import("../app/api/automation/imports/route"), db: (await import("./db")).db });

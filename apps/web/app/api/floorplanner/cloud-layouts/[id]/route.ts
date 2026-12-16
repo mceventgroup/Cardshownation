@@ -2,7 +2,6 @@ import { matchesWorkspace } from "@floorplanner/lib/runtime";
 import { NextRequest, NextResponse } from "next/server";
 import {
   deleteCloudLayout,
-  ensureCloudLayoutsTable,
   getCloudLayout,
   isCloudSaveConfigured,
 } from "@floorplanner/lib/server/cloud-layout-store";
@@ -44,7 +43,6 @@ export async function GET(
 
   const { id } = await context.params;
 
-  await ensureCloudLayoutsTable();
   const layout = await getCloudLayout(id, {
     userId: session.user.id,
     role: session.role,
@@ -77,7 +75,6 @@ export async function DELETE(
   if (rateLimitResponse) return rateLimitResponse;
 
   const { id } = await context.params;
-  await ensureCloudLayoutsTable();
   await deleteCloudLayout(id, {
     userId: session.user.id,
     role: session.role,

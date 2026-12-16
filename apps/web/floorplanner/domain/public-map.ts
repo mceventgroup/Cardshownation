@@ -1,5 +1,6 @@
 import type { DocumentSlice } from '../lib/persistence'
 import { vendorDisplayName } from '../lib/vendor-resolution'
+import { vendorCategories, type InventoryCategory } from '../lib/inventory-categories'
 
 function display(value:string, fallback:string) {
   const label = value.trim()
@@ -18,11 +19,13 @@ export function publicMap(data:Pick<DocumentSlice,'settings'|'tables'|'vendors'|
     if (vendor && name && !keys.has(vendor.id)) keys.set(vendor.id, token?.(vendor.id) ?? String(keys.size+1))
     return { x:t.x,y:t.y,w:t.width,h:t.height,angle:t.rotation,round:t.shape==='round',
       label:t.hold?'':display(t.label,String(t.tableNumber)),name,
+      ...(vendor && name ? { categories: vendorCategories(vendor) as InventoryCategory[] } : {}),
+      ...(t.hold ? { held: true as const } : {}),
       key:vendor && name ? keys.get(vendor.id)! : '' }
   })
   return {title:display(data.settings.eventName,'Vendor map'),tables}
 }
-export type PublicMapData=ReturnType<typeof publicMap>
+export type PublicMapData=ReturnType<typeof publicMap> & {inventory?:import('./inventory').ShowDates}
 
 export function directory(map:PublicMapData) {
   const list = new Map<string,{key:string;name:string;labels:string[]}>()

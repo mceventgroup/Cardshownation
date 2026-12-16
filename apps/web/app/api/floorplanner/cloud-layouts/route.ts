@@ -7,7 +7,6 @@ import { readJsonBodyLimited, RequestTooLargeError } from "@/lib/request-json";
 import {
   CloudLayoutConflictError,
   CloudLayoutQuotaError,
-  ensureCloudLayoutsTable,
   isCloudSaveConfigured,
   listCloudLayouts,
   upsertCloudLayout,
@@ -46,7 +45,6 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    await ensureCloudLayoutsTable();
     const layouts = await listCloudLayouts({
       userId: session.user.id,
       role: session.role,
@@ -102,7 +100,6 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    await ensureCloudLayoutsTable();
     const layout = await upsertCloudLayout({
       id: body.id ?? randomUUID(),
       name: body.name.trim(),

@@ -229,7 +229,7 @@ export async function importShows(rows: ImportRow[]): Promise<ImportResult> {
   if (uniqueVenueKeys.length > 0) {
     const venueNames = uniqueVenueKeys.map((k) => k.split("|")[0]);
     const existingVenues = await db.venue.findMany({
-      where: { name: { in: venueNames, mode: "insensitive" } },
+      where: { name: { in: venueNames } },
       select: { id: true, name: true, city: true, state: true },
     });
 

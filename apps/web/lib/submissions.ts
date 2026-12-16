@@ -1,3 +1,4 @@
+import { readStringArray as readDbStringArray } from "@/lib/db-json";
 import { db } from "@/lib/db";
 import { writeAuditLog } from "@/lib/audit-log";
 import { invalidatePublicDirectory } from "@/lib/public-directory-cache";
@@ -165,8 +166,8 @@ export async function findDuplicateForPayload(
     where: {
       status: "PENDING",
       ...(startDateValue && state ? { AND: [
-        { payloadJson: { path: ["startDate"], equals: startDateValue } },
-        { payloadJson: { path: ["state"], equals: state } },
+        { payloadJson: { path: "$.startDate", equals: startDateValue } },
+        { payloadJson: { path: "$.state", equals: state } },
       ] } : {}),
       ...(options?.excludeSubmissionId
         ? { id: { not: options.excludeSubmissionId } }
@@ -197,7 +198,7 @@ export async function getDuplicateReview(payload: Record<string, unknown>, exclu
   if (claimTargetShowId) {
     const show = await db.show.findUnique({ where: { id: claimTargetShowId }, include: { venue: true } });
     if (!show) return null;
-    const record = { slug: show.slug, showName: show.title, startDate: show.startDate.toISOString().slice(0, 10), city: show.city, state: show.state, venueName: show.venue?.name, venueAddress: show.venue?.address1, description: show.description, websiteUrl: show.websiteUrl, facebookUrl: show.facebookUrl, tableCount: show.tableCount, startTimeLabel: show.startTimeLabel, endTimeLabel: show.endTimeLabel, admissionPrice: show.admissionPrice, admissionNotes: show.admissionNotes, vendorDetails: show.vendorDetails, parkingInfo: show.parkingInfo, categories: show.categories, isFree: show.isFree } satisfies Record<string, unknown>;
+    const record = { slug: show.slug, showName: show.title, startDate: show.startDate.toISOString().slice(0, 10), city: show.city, state: show.state, venueName: show.venue?.name, venueAddress: show.venue?.address1, description: show.description, websiteUrl: show.websiteUrl, facebookUrl: show.facebookUrl, tableCount: show.tableCount, startTimeLabel: show.startTimeLabel, endTimeLabel: show.endTimeLabel, admissionPrice: show.admissionPrice, admissionNotes: show.admissionNotes, vendorDetails: show.vendorDetails, parkingInfo: show.parkingInfo, categories: readDbStringArray(show.categories), isFree: show.isFree } satisfies Record<string, unknown>;
     const submittedInfo = informationScore(payload);
     const existingInfo = informationScore(record);
     return { kind: "show" as const, id: show.id, record, score: showMatchScore(payload, record), submittedInfo, existingInfo, recommendation: submittedInfo > existingInfo ? "submission" as const : "existing" as const };
@@ -214,14 +215,14 @@ export async function getDuplicateReview(payload: Record<string, unknown>, exclu
     }),
     db.showSubmission.findMany({
       where: { status: "PENDING", AND: [
-        { payloadJson: { path: ["startDate"], equals: startDate } },
-        { payloadJson: { path: ["state"], equals: state } },
+        { payloadJson: { path: "$.startDate", equals: startDate } },
+        { payloadJson: { path: "$.state", equals: state } },
       ], ...(excludeSubmissionId ? { id: { not: excludeSubmissionId } } : {}) },
       select: { id: true, payloadJson: true }, orderBy: { createdAt: "desc" }, take: 500,
     }),
   ]);
   const candidates = [
-    ...shows.map((show) => ({ kind: "show" as const, id: show.id, record: { slug: show.slug, showName: show.title, startDate: show.startDate.toISOString().slice(0, 10), city: show.city, state: show.state, venueName: show.venue?.name, venueAddress: show.venue?.address1, description: show.description, websiteUrl: show.websiteUrl, facebookUrl: show.facebookUrl, tableCount: show.tableCount, startTimeLabel: show.startTimeLabel, endTimeLabel: show.endTimeLabel, admissionPrice: show.admissionPrice, admissionNotes: show.admissionNotes, vendorDetails: show.vendorDetails, parkingInfo: show.parkingInfo, categories: show.categories, isFree: show.isFree } })),
+    ...shows.map((show) => ({ kind: "show" as const, id: show.id, record: { slug: show.slug, showName: show.title, startDate: show.startDate.toISOString().slice(0, 10), city: show.city, state: show.state, venueName: show.venue?.name, venueAddress: show.venue?.address1, description: show.description, websiteUrl: show.websiteUrl, facebookUrl: show.facebookUrl, tableCount: show.tableCount, startTimeLabel: show.startTimeLabel, endTimeLabel: show.endTimeLabel, admissionPrice: show.admissionPrice, admissionNotes: show.admissionNotes, vendorDetails: show.vendorDetails, parkingInfo: show.parkingInfo, categories: readDbStringArray(show.categories), isFree: show.isFree } })),
     ...submissions.map((submission) => ({ kind: "submission" as const, id: submission.id, record: submission.payloadJson as DedupeRecord })),
   ].map((candidate) => ({ ...candidate, score: showMatchScore(payload, candidate.record) }))
     .filter((candidate) => candidate.score >= 55)
@@ -305,7 +306,7 @@ async function resolveOrganizerForSubmission(input: {
     readString(input.payloadJson, "organizerEmail") ?? input.submitterEmail
   ).toLowerCase();
   const existing = await db.organizer.findFirst({
-    where: { email: { equals: email, mode: "insensitive" } },
+    where: { email: { equals: email } },
     orderBy: { createdAt: "asc" },
   });
   if (existing) return existing;
@@ -823,7 +824,7 @@ export async function mergeDuplicateSubmission(
       facebookUrl: show.facebookUrl,
       vendorDetails: show.vendorDetails,
       parkingInfo: show.parkingInfo,
-      categories: show.categories,
+      categories: readDbStringArray(show.categories),
       isFree: show.isFree,
     } satisfies Record<string, unknown>;
     const merged = mergeMissingShowDetails(current, incoming);
@@ -860,7 +861,7 @@ export async function mergeDuplicateSubmission(
         parkingInfo: readString(merged.merged, "parkingInfo"),
         categories: Array.isArray(merged.merged.categories)
           ? merged.merged.categories.filter((value): value is string => typeof value === "string")
-          : show.categories,
+          : readDbStringArray(show.categories),
         isFree: merged.merged.isFree === true,
         venueId,
         lastVerifiedAt: new Date(),

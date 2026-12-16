@@ -1,3 +1,4 @@
+import { readStringArray, withShowCategories } from "@/lib/db-json";
 import { Prisma } from "@csn/db";
 import type { UserRole } from "@csn/db";
 import { customAlphabet } from "nanoid";
@@ -317,10 +318,10 @@ export async function getFeaturedShows(limit = 6) {
       ...upcomingWhere(),
       featuredRank: { not: null },
     },
-    orderBy: [{ featuredRank: "asc" }, { startDate: "asc" }],
+    orderBy: [{ featuredRank: { sort: "asc", nulls: "last" } }, { startDate: "asc" }],
     take: limit,
     select: showCardSelect,
-  });
+  }).then((rows) => rows.map(withShowCategories));
 }
 
 export async function getUpcomingShows({
@@ -355,54 +356,21 @@ export async function getUpcomingShows({
     };
   }
 
-  const where: any = upcomingWhere();
-  const today = where.endDate.gte as Date;
-  const clauses: Prisma.Sql[] = [
+  const today = startOfToday();
+  const clauses = [
     Prisma.sql`s.status = 'APPROVED'`,
-    Prisma.sql`s."endDate" >= ${today}`,
-    Prisma.sql`(s."expiresAt" IS NULL OR s."expiresAt" >= ${today})`,
+    Prisma.sql`s.endDate >= ${today}`,
+    Prisma.sql`(s.expiresAt IS NULL OR s.expiresAt >= ${today})`,
   ];
-
-  if (state) {
-    where.state = state;
-    clauses.push(Prisma.sql`s.state = ${state}`);
-  }
-
-  if (city) {
-    where.city = { contains: city, mode: "insensitive" };
-    clauses.push(Prisma.sql`s.city ILIKE ${`%${city}%`}`);
-  }
-
-  if (category) {
-    where.categories = { has: category };
-    clauses.push(Prisma.sql`${category} = ANY(s.categories)`);
-  }
-
-  if (isFree !== undefined) {
-    where.isFree = isFree;
-    clauses.push(Prisma.sql`s."isFree" = ${isFree}`);
-  }
-
+  if (state) clauses.push(Prisma.sql`s.state = ${state}`);
+  if (city) clauses.push(Prisma.sql`s.city LIKE ${`%${city}%`}`);
+  if (category) clauses.push(Prisma.sql`JSON_CONTAINS(s.categories, JSON_QUOTE(${category})) = 1`);
+  if (isFree !== undefined) clauses.push(Prisma.sql`s.isFree = ${isFree}`);
   if (q) {
-    where.AND = [
-      {
-        OR: [
-          { title: { contains: q, mode: "insensitive" } },
-          { city: { contains: q, mode: "insensitive" } },
-          { description: { contains: q, mode: "insensitive" } },
-          { venue: { is: { name: { contains: q, mode: "insensitive" } } } },
-          { organizer: { is: { name: { contains: q, mode: "insensitive" } } } },
-        ],
-      },
-    ];
-
     const pattern = `%${q}%`;
     clauses.push(Prisma.sql`(
-      s.title ILIKE ${pattern}
-      OR s.city ILIKE ${pattern}
-      OR COALESCE(s.description, '') ILIKE ${pattern}
-      OR COALESCE(v.name, '') ILIKE ${pattern}
-      OR COALESCE(o.name, '') ILIKE ${pattern}
+      s.title LIKE ${pattern} OR s.city LIKE ${pattern} OR s.description LIKE ${pattern}
+      OR v.name COLLATE utf8mb4_unicode_ci LIKE ${pattern} OR o.name LIKE ${pattern}
     )`);
   }
 
@@ -416,9 +384,9 @@ export async function getUpcomingShows({
     endDate: Date;
     startTimeLabel: string | null;
     endTimeLabel: string | null;
-    isFree: boolean;
+    isFree: number | bigint | boolean;
     admissionPrice: string | null;
-    categories: string[];
+    categories: string;
     flyerImageUrl: string | null;
     tableCount: number | null;
     vendorDetails: string | null;
@@ -426,11 +394,12 @@ export async function getUpcomingShows({
     venueName: string | null;
   };
 
-  const [firstClause, ...remainingClauses] = clauses;
-  const whereClause = remainingClauses.reduce(
-    (sql, clause) => Prisma.sql`${sql} AND ${clause}`,
-    firstClause ?? Prisma.sql`TRUE`
-  );
+  const matchingShows = Prisma.sql`
+    FROM \`Show\` s
+    LEFT JOIN Venue v ON v.id = s.venueId
+    LEFT JOIN Organizer o ON o.id = s.organizerId
+    WHERE ${Prisma.join(clauses, " AND ")}
+  `;
 
   const [shows, total] = await Promise.all([
     db.$queryRaw<UpcomingRow[]>(Prisma.sql`
@@ -440,25 +409,22 @@ export async function getUpcomingShows({
         s.slug,
         s.city,
         s.state,
-        s."startDate",
-        s."endDate",
-        s."startTimeLabel",
-        s."endTimeLabel",
-        s."isFree",
-        s."admissionPrice",
-        s.categories,
-        s."flyerImageUrl",
-        s."tableCount",
-        s."vendorDetails",
-        s."featuredRank",
-        v.name AS "venueName"
-      FROM "Show" s
-      LEFT JOIN "Venue" v ON v.id = s."venueId"
-      LEFT JOIN "Organizer" o ON o.id = s."organizerId"
-      WHERE ${whereClause}
+        s.startDate,
+        s.endDate,
+        s.startTimeLabel,
+        s.endTimeLabel,
+        s.isFree,
+        s.admissionPrice,
+        CONVERT(s.categories USING utf8mb4) AS categories,
+        s.flyerImageUrl,
+        s.tableCount,
+        s.vendorDetails,
+        s.featuredRank,
+        v.name AS venueName
+      ${matchingShows}
       ORDER BY
-        COALESCE(s."featuredRank", 2147483647) ASC,
-        s."startDate" ASC,
+        COALESCE(s.featuredRank, 2147483647) ASC,
+        s.startDate ASC,
         CASE WHEN s.state = 'KS' THEN 0 ELSE 1 END ASC,
         s.state ASC,
         s.city ASC,
@@ -477,9 +443,9 @@ export async function getUpcomingShows({
         endDate: row.endDate,
         startTimeLabel: row.startTimeLabel,
         endTimeLabel: row.endTimeLabel,
-        isFree: row.isFree,
+        isFree: Boolean(row.isFree),
         admissionPrice: row.admissionPrice,
-        categories: row.categories,
+        categories: readStringArray(JSON.parse(row.categories)),
         flyerImageUrl: row.flyerImageUrl,
         tableCount: row.tableCount,
         vendorDetails: row.vendorDetails,
@@ -487,7 +453,8 @@ export async function getUpcomingShows({
         venue: row.venueName ? { name: row.venueName } : null,
       }))
     ),
-    db.show.count({ where }),
+    db.$queryRaw<Array<{ count: bigint }>>(Prisma.sql`SELECT COUNT(*) AS count ${matchingShows}`)
+      .then(([row]) => Number(row.count)),
   ]);
 
   return { shows, total };
@@ -506,10 +473,10 @@ export async function getShowsByState(stateCode: string, limit = 24) {
       ...upcomingWhere(),
       state: stateCode,
     },
-    orderBy: [{ featuredRank: "asc" }, { startDate: "asc" }],
+    orderBy: [{ featuredRank: { sort: "asc", nulls: "last" } }, { startDate: "asc" }],
     take: limit,
     select: showCardSelect,
-  });
+  }).then((rows) => rows.map(withShowCategories));
 }
 
 export async function getCalendarShows(state: string, from: string, before: string, cities: string[] = []) {
@@ -533,11 +500,11 @@ export async function getCalendarShows(state: string, from: string, before: stri
       ...upcomingShowWhere(firstDay),
       state,
       startDate: { lt: afterLastDay },
-      ...(cities.length ? { city: { in: cities, mode: "insensitive" } } : {}),
+      ...(cities.length ? { city: { in: cities } } : {}),
     },
     orderBy: [{ startDate: "asc" }, { city: "asc" }, { title: "asc" }, { id: "asc" }],
     select: showCardSelect,
-  });
+  }).then((rows) => rows.map(withShowCategories));
 }
 
 export async function getShowsByCity(
@@ -557,12 +524,12 @@ export async function getShowsByCity(
     where: {
       ...upcomingWhere(),
       state: stateCode,
-      city: { equals: city, mode: "insensitive" },
+      city: { equals: city },
     },
-    orderBy: [{ featuredRank: "asc" }, { startDate: "asc" }],
+    orderBy: [{ featuredRank: { sort: "asc", nulls: "last" } }, { startDate: "asc" }],
     take: limit,
     select: showCardSelect,
-  });
+  }).then((rows) => rows.map(withShowCategories));
 }
 
 export async function getShowBySlug(slug: string) {
@@ -582,7 +549,7 @@ export async function getShowBySlug(slug: string) {
   // it out of public pages, metadata, and structured data without changing the
   // original record or removing any event details.
   return {
-    ...show,
+    ...withShowCategories(show),
     description: show.description
       ?.replace(/(^|\s)Imported from Trading Card Database\.?(?=\s|$)/gi, "$1")
       .trim() || null,
@@ -1125,12 +1092,12 @@ export async function getAdminShows({
       ...(where.AND ?? []),
       {
         OR: [
-          { title: { contains: query, mode: "insensitive" } },
-          { slug: { contains: query, mode: "insensitive" } },
-          { city: { contains: query, mode: "insensitive" } },
+          { title: { contains: query } },
+          { slug: { contains: query } },
+          { city: { contains: query } },
           { state: { equals: query.toUpperCase() } },
-          { organizer: { is: { name: { contains: query, mode: "insensitive" } } } },
-          { organizer: { is: { email: { contains: query, mode: "insensitive" } } } },
+          { organizer: { is: { name: { contains: query } } } },
+          { organizer: { is: { email: { contains: query } } } },
         ],
       },
     ];
@@ -1198,9 +1165,9 @@ export async function getNearbyShows({
     endDate: Date;
     startTimeLabel: string | null;
     endTimeLabel: string | null;
-    isFree: boolean;
+    isFree: number | bigint | boolean;
     admissionPrice: string | null;
-    categories: string[];
+    categories: string;
     flyerImageUrl: string | null;
     tableCount: bigint | null;
     vendorDetails: string | null;
@@ -1216,18 +1183,18 @@ export async function getNearbyShows({
       s.slug,
       s.city,
       s.state,
-      s."startDate",
-      s."endDate",
-      s."startTimeLabel",
-      s."endTimeLabel",
-      s."isFree",
-      s."admissionPrice",
-      s.categories,
-      s."flyerImageUrl",
-      s."tableCount",
-      s."vendorDetails",
-      s."featuredRank",
-      v.name AS "venueName",
+      s.startDate,
+      s.endDate,
+      s.startTimeLabel,
+      s.endTimeLabel,
+      s.isFree,
+      s.admissionPrice,
+      CONVERT(s.categories USING utf8mb4) AS categories,
+      s.flyerImageUrl,
+      s.tableCount,
+      s.vendorDetails,
+      s.featuredRank,
+      v.name AS venueName,
       ROUND(
         (3959.0 * acos(
           LEAST(1.0, GREATEST(-1.0,
@@ -1235,13 +1202,13 @@ export async function getNearbyShows({
             cos(radians(v.longitude) - radians(${lng})) +
             sin(radians(${lat})) * sin(radians(v.latitude))
           ))
-        ))::numeric, 1
-      ) AS "distanceMiles"
-    FROM "Show" s
-    JOIN "Venue" v ON s."venueId" = v.id
+        )), 1
+      ) AS distanceMiles
+    FROM \`Show\` s
+    JOIN Venue v ON s.venueId = v.id
     WHERE s.status = 'APPROVED'
-      AND s."endDate" >= ${today}
-      AND (s."expiresAt" IS NULL OR s."expiresAt" >= ${today})
+      AND s.endDate >= ${today}
+      AND (s.expiresAt IS NULL OR s.expiresAt >= ${today})
       AND v.latitude IS NOT NULL
       AND v.longitude IS NOT NULL
       AND (3959.0 * acos(
@@ -1252,8 +1219,8 @@ export async function getNearbyShows({
         ))
       )) <= ${radiusMiles}
     ORDER BY
-      COALESCE(s."featuredRank", 2147483647) ASC,
-      s."startDate" ASC,
+      COALESCE(s.featuredRank, 2147483647) ASC,
+      s.startDate ASC,
       CASE WHEN s.state = 'KS' THEN 0 ELSE 1 END ASC,
       s.state ASC,
       s.city ASC,
@@ -1271,9 +1238,9 @@ export async function getNearbyShows({
     endDate: row.endDate,
     startTimeLabel: row.startTimeLabel,
     endTimeLabel: row.endTimeLabel,
-    isFree: row.isFree,
+    isFree: Boolean(row.isFree),
     admissionPrice: row.admissionPrice,
-    categories: row.categories,
+    categories: readStringArray(JSON.parse(row.categories)),
     flyerImageUrl: row.flyerImageUrl,
     tableCount: row.tableCount !== null ? Number(row.tableCount) : null,
     vendorDetails: row.vendorDetails,
@@ -1297,7 +1264,7 @@ export async function getNearbyShows({
   });
 
   const cityFallback = filterShowsByCityDistance(
-    noCoordShows.filter((s) => !venueResultIds.has(s.id)), lat, lng, radiusMiles,
+    noCoordShows.filter((s) => !venueResultIds.has(s.id)).map(withShowCategories), lat, lng, radiusMiles,
   );
 
   return [...venueResults, ...cityFallback]
@@ -1313,7 +1280,7 @@ export async function getAdminShowById(id: string) {
   return db.show.findUnique({
     where: { id },
     include: { venue: true, organizer: true, tags: true },
-  });
+  }).then((show) => show && withShowCategories(show));
 }
 
 export async function assignShowToPromoterByEmail(
@@ -1340,8 +1307,8 @@ export async function assignShowToPromoterByEmail(
   const organizer = await db.organizer.findFirst({
     where: {
       OR: [
-        { email: { equals: normalizedEmail, mode: "insensitive" } },
-        { user: { is: { email: { equals: normalizedEmail, mode: "insensitive" } } } },
+        { email: { equals: normalizedEmail } },
+        { user: { is: { email: { equals: normalizedEmail } } } },
       ],
     },
     select: { id: true },
