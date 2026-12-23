@@ -100,11 +100,11 @@ function createDocumentHash(slice: DocumentSlice): string {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type ActiveTool = 'select' | 'hand' | 'box-select-vendors' | 'place-table' | 'place-row' | 'draw-room' | 'draw-room-circle' | 'draw-room-freehand' | 'split-room' | 'place-door' | 'measure'
-export type WorkspaceTab = 'venue' | 'tables' | 'vendors' | 'review'
-export type WorkspacePanel = 'room' | 'doors' | 'zones' | 'plan' | 'settings' | 'edit' | 'numbering' | 'measure' | 'roster' | 'cases' | 'checks'
+export type WorkspaceTab = 'venue' | 'tables' | 'vendors' | 'desk' | 'review'
+export type WorkspacePanel = 'room' | 'doors' | 'zones' | 'plan' | 'settings' | 'edit' | 'numbering' | 'measure' | 'roster' | 'cases' | 'desk' | 'checks'
 
 const initialPanels: Record<WorkspaceTab, WorkspacePanel | null> = {
-  venue: 'room', tables: null, vendors: 'roster', review: 'checks',
+  venue: 'room', tables: null, vendors: 'roster', desk: 'desk', review: 'checks',
 }
 
 // Interaction state is transient. Keep selections for editing or bulk assignment.
@@ -798,6 +798,7 @@ export const useEditorStore = create<EditorState>()(
         if (id) {
           stopInteraction(state)
           state.workspaceTab = 'vendors'
+          if (state.workspacePanel === 'desk') state.workspacePanel = 'roster'
         }
         state.placementWarning = null
         state.activeVendorId = id

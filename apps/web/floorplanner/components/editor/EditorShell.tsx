@@ -15,6 +15,7 @@ import { CATEGORY_MAP_KEY, CATEGORY_STYLES, isCategoryView, selectedCategory, ve
 import CategoryMapControls from '../CategoryMapControls'
 import type { FloorplanEditorPageProps } from '@/app/floorplanner/editor-page'
 import Toolbar from './Toolbar'
+import PrintShareMenu from './PrintShareMenu'
 import { WorkspaceInspector } from './WorkspaceTools'
 import ShowDesk from './ShowDesk'
 import ShowModeSidebar from './ShowModeSidebar'
@@ -263,6 +264,7 @@ export default function EditorShell({
           }} className="rounded-lg px-3 py-2 hover:bg-slate-800 aria-pressed:bg-blue-600">Category map</button>
           <button aria-pressed={presentationPanel === 'display'} onClick={() => setPresentationPanel(presentationPanel === 'display' ? null : 'display')} className="rounded-lg px-3 py-2 hover:bg-slate-800 aria-pressed:bg-blue-600">Show tools</button>
           <button aria-pressed={presentationPanel === 'vendors'} onClick={() => setPresentationPanel(presentationPanel === 'vendors' ? null : 'vendors')} className="rounded-lg px-3 py-2 hover:bg-slate-800 aria-pressed:bg-blue-600">Vendors</button>
+          <PrintShareMenu />
         </div>
       ) : (
         <Toolbar
@@ -271,7 +273,7 @@ export default function EditorShell({
           navigation={navigation}
         />
       )}
-      {showMode && showInventoryKey && isCategoryView(showInventoryKey) &&
+      {showInventoryKey && isCategoryView(showInventoryKey) &&
         <CategoryMapControls tables={categoryMapTables} value={showInventoryKey} onChange={setShowInventoryKey}/>}
       <div ref={workspace} className="min-h-0 flex-1 overflow-hidden [overflow-anchor:none]">
         <div className="relative flex h-full flex-row overflow-hidden">

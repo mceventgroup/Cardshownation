@@ -534,7 +534,7 @@ export function exportVendorAssignmentsCsv(
     .map(row => row.map(value => `"${sanitizeCsvCell(String(value ?? '')).replace(/"/g, '""')}"`).join(','))
     .join('\r\n')
 
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+  const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -1485,7 +1485,7 @@ function esc(value: string): string {
 }
 
 function sanitizeCsvCell(value: string): string {
-  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
+  return /^(?:[\t\r\n]|\s*[=+\-@])/.test(value) ? `'${value}` : value
 }
 
 export function sanitizeColor(color: string): string {

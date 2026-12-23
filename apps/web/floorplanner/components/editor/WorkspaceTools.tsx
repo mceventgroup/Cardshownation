@@ -2,9 +2,10 @@
 
 import { useMemo, useState } from 'react'
 import { planningColors } from '../../domain/registration-planning'
-import { Armchair, Grid2X2, Hand, Hash, Keyboard, Lock, LockOpen, MousePointer2, Pencil, Plus, Rows3, Ruler, Scan, X } from 'lucide-react'
+import { Download, Armchair, Grid2X2, Hand, Hash, Keyboard, Lock, LockOpen, MousePointer2, Pencil, Plus, Rows3, Ruler, Scan, X } from 'lucide-react'
 import { useEditorStore, selectSelectedRowId, type ActiveTool, type WorkspacePanel, type WorkspaceTab } from '@floorplanner/store/index'
-import { CATEGORY_MAP_KEY } from '@floorplanner/lib/inventory-categories'
+import { CATEGORY_MAP_KEY, isCategoryView } from '@floorplanner/lib/inventory-categories'
+import { downloadStaffRoster, vendorReports } from '@floorplanner/domain/vendor-converter'
 import { vendorDisplayName } from '@floorplanner/lib/vendor-resolution'
 import { holdReasons, type TableHold, type VendorId } from '@floorplanner/domain/types'
 import TableBuilderPanel from './TableBuilderPanel'
@@ -25,13 +26,13 @@ import WarningsPanel from './WarningsPanel'
 import VendorRosterPanel, { type VendorFilter } from './VendorRosterPanel'
 import VendorQuickAdd from './VendorQuickAdd'
 
-const tabs: Record<WorkspaceTab, string> = { venue: 'Venue', tables: 'Tables', vendors: 'Vendors', review: 'Review' }
+const tabs: Record<WorkspaceTab, string> = { venue: 'Venue', tables: 'Tables', vendors: 'Vendors', desk: 'Show desk', review: 'Review' }
 const panels: Record<WorkspacePanel, string> = {
   room: 'Room', doors: 'Doors', zones: 'Zones', plan: 'Plan', settings: 'Settings',
   edit: 'Edit selection', numbering: 'Numbering', measure: 'Measure',
-  roster: 'Vendor roster', cases: 'Case rentals', checks: 'Layout checks',
+  roster: 'Vendor roster', cases: 'Case rentals', desk: 'Show desk', checks: 'Layout checks',
 }
-const control = 'inline-flex min-h-9 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-transparent px-2 text-xs sm:gap-1.5 sm:text-[13px] font-semibold text-slate-700 hover:bg-slate-100 aria-pressed:border-blue-200 aria-pressed:bg-blue-50 aria-pressed:text-blue-700 aria-expanded:border-blue-200 aria-expanded:bg-blue-50 aria-expanded:text-blue-700 sm:px-3'
+const control = 'inline-flex min-h-9 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-transparent px-2 text-xs sm:gap-1.5 sm:text-[13px] font-semibold text-slate-700 hover:bg-slate-100 aria-pressed:border-blue-200 aria-pressed:bg-blue-50 aria-pressed:text-blue-700 aria-expanded:border-blue-200 aria-expanded:bg-blue-50 aria-expanded:text-blue-700 2xl:px-3'
 
 export function WorkspaceTabs({ onShortcuts }: { onShortcuts: () => void }) {
   const tab = useEditorStore(s => s.workspaceTab)
@@ -39,9 +40,9 @@ export function WorkspaceTabs({ onShortcuts }: { onShortcuts: () => void }) {
   return (
     <nav aria-label="Floor planner tasks" className="order-last flex w-full self-stretch md:order-none md:w-auto">
       {(Object.keys(tabs) as WorkspaceTab[]).map(key => (
-        <button key={key} aria-current={key === tab ? 'page' : undefined} onClick={() => change(key)}
-          className={`min-h-10 flex-1 border-b-[3px] px-1 pt-0.5 text-[13px] font-semibold sm:px-2 lg:px-4 ${key === tab ? 'border-cyan-300 bg-slate-800 text-white' : 'border-transparent text-slate-300 hover:bg-slate-800 hover:text-white'}`}>
-          {tabs[key]}
+        <button key={key} aria-label={tabs[key]} aria-current={key === tab ? 'page' : undefined} onClick={() => change(key)}
+          className={`min-h-10 flex-1 whitespace-nowrap border-b-[3px] px-1 pt-0.5 text-xs font-semibold sm:px-2 sm:text-[13px] xl:px-3 ${key === tab ? 'border-cyan-300 bg-slate-800 text-white' : 'border-transparent text-slate-300 hover:bg-slate-800 hover:text-white'}`}>
+          {key === 'desk' ? <><span className="hidden sm:inline">Show </span>Desk</> : tabs[key]}
         </button>
       ))}
       <button type="button" onClick={onShortcuts} aria-label="Keyboard shortcuts" aria-haspopup="dialog"
@@ -103,6 +104,20 @@ function ClearAssignmentTools() {
   </>
 }
 
+function VendorCsvButton() {
+  const empty = useEditorStore(s => Object.keys(s.vendors).length === 0)
+  return (
+    <button type="button" className={control + ' disabled:opacity-50'} disabled={empty}
+      title="All vendors, including unassigned bookings, private contact details and payments"
+      onClick={() => {
+        const { tables, vendors, vendorAssignments } = useEditorStore.getState()
+        downloadStaffRoster(vendorReports(tables, vendors, vendorAssignments))
+      }}>
+      <Download size={16} aria-hidden />Export vendor CSV
+    </button>
+  )
+}
+
 function AssignmentTools() {
   const visible = useEditorStore(s => s.workspacePanel === 'roster')
   const active = useEditorStore(s => s.activeVendorId)
@@ -114,6 +129,7 @@ function AssignmentTools() {
     <button type="button" className={control} onClick={() => window.dispatchEvent(new Event('floorplanner:open-vendor-import'))}>
       <Plus size={16} aria-hidden />Import vendors
     </button>
+    <VendorCsvButton />
     <PanelButton name="roster">{visible ? 'Focus map' : 'Show vendor filters'}</PanelButton>
     {!visible && list.length > 0 && (
       <select aria-label="Vendor to assign" value={active ?? ''} onChange={e => setActive((e.target.value || null) as VendorId | null)}
@@ -157,8 +173,10 @@ function PlacementOptions() {
 export function WorkspaceTools({ selectionActions, historyActions }: { selectionActions: React.ReactNode; historyActions: React.ReactNode }) {
   const tab = useEditorStore(s => s.workspaceTab)
   const tool = useEditorStore(s => s.activeTool)
-  const [desk,setDesk] = useState(false)
   const planning = useEditorStore(s=>s.planningMap)
+  const deskOpen = useEditorStore(s => s.workspacePanel === 'desk')
+  const categoryMap = useEditorStore(s => isCategoryView(s.showInventoryKey))
+  const setInventory = useEditorStore(s => s.setShowInventoryKey)
   const roomLocked = useEditorStore(s => s.settings.roomLocked)
   const toggleRoomLock = useEditorStore(s => s.toggleRoomLock)
   const selected = useEditorStore(s => [...s.selectedIds].filter(id => s.tables[id]).length)
@@ -195,15 +213,21 @@ export function WorkspaceTools({ selectionActions, historyActions }: { selection
           {tool !== 'box-select-vendors' && <AssignmentTools />}
         </>}
         {tab === 'review' && <PanelButton name="checks"><Grid2X2 size={16} aria-hidden />Layout checks</PanelButton>}
-        {(tab === 'vendors' || tab === 'review') && <button className={control} onClick={()=>{
-          const state = useEditorStore.getState()
-          state.setShowMode(true)
-          state.setShowInventoryKey(CATEGORY_MAP_KEY)
-        }}>Category map</button>}
-        {(tab === 'vendors' || tab === 'review') && <button className={control+' bg-blue-50 font-semibold text-blue-800'} onClick={()=>setDesk(true)}>Show desk</button>}
-        {(tab === 'vendors' || tab === 'review' || planning) && <button className={control} aria-pressed={planning}
-          onClick={()=>useEditorStore.setState({planningMap:!planning})}>Planning map</button>}
-        {desk && <ShowDesk close={()=>setDesk(false)}/>}
+        {(tab === 'vendors' || tab === 'review' || tab === 'desk' || planning) && <button className={control} aria-pressed={planning}
+          onClick={()=>{
+            if (categoryMap) setInventory(null)
+            useEditorStore.setState({planningMap:!planning})
+          }}>Planning map</button>}
+        {tab === 'desk' && <>
+          <PanelButton name="desk">{deskOpen ? 'Focus map' : 'Open desk'}</PanelButton>
+          <VendorCsvButton />
+        </>}
+        {(categoryMap || tab === 'vendors' || tab === 'review' || tab === 'desk') &&
+          <button type="button" className={control} aria-pressed={categoryMap}
+            onClick={() => {
+              useEditorStore.setState({planningMap:false})
+              setInventory(categoryMap ? null : CATEGORY_MAP_KEY)
+            }}>Category map</button>}
         {historyActions}
       </div>
       {planning && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t bg-slate-50 px-3 py-1.5 text-xs">
@@ -283,14 +307,17 @@ export function WorkspaceInspector() {
   const tool = useEditorStore(s => s.activeTool)
   const usingMap = tool !== 'select' && tool !== 'hand'
   const generation = useEditorStore(s => s.documentGeneration)
+  const desk = panel === 'desk'
+  const width = desk ? 'md:w-[min(46vw,560px)]' : 'md:w-[310px] lg:w-[340px]'
   return (
     <aside id="workspace-panel" aria-label={panel ? panels[panel] : undefined}
-      className={panel ? `absolute bottom-0 left-0 z-30 flex shrink-0 flex-col border-r border-slate-200 bg-white shadow-xl md:static md:z-auto md:h-full md:w-[310px] md:shadow-none lg:w-[340px] ${usingMap ? 'h-1/3 w-full' : 'top-0 w-[min(100%,340px)]'}` : 'hidden'}>
-      <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-1">
+      className={panel ? `absolute bottom-0 left-0 z-30 flex shrink-0 flex-col border-r border-slate-200 bg-white shadow-xl md:static md:z-auto md:h-full md:shadow-none ${width} ${usingMap ? 'h-1/3 w-full' : desk ? 'top-0 w-full' : 'top-0 w-[min(100%,340px)]'}` : 'hidden'}>
+      {!desk && <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-1">
         <h2 className="text-sm font-semibold text-slate-900">{panel === 'roster' ? 'Assignments' : panel && panels[panel]}</h2>
         <button aria-label="Close panel" className={control} onClick={() => setPanel(null)}><X size={17} aria-hidden /></button>
-      </div>
+      </div>}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
+        {desk && <ShowDesk key={generation} close={() => setPanel(null)} />}
         <div className={panel === 'roster' ? 'flex h-full flex-col' : 'hidden'}><Roster key={generation} /></div>
         {panel === 'edit' && <SelectionPanel />}
         {panel === 'measure' && <MeasurementPanel />}

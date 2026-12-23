@@ -1,8 +1,39 @@
 import type { DocumentSlice } from './persistence'
 import { buildSVG, type ExportDocument } from './export'
 import { CATEGORY_MAP_KEY } from './inventory-categories'
-import { assignedVendors } from './share-assignments'
+import { assignedVendors, buildShareDocument } from './share-assignments'
 import { getRoomLabel } from '../domain/room-numbering'
+
+export const printOptions = [
+  { mode: 'floor', label: 'Floor plan', format: 'JPG' },
+  { mode: 'category', label: 'Category map', format: 'PNG' },
+  { mode: 'map', label: 'Map + directory', format: 'PDF' },
+  { mode: 'directory', label: 'Vendor list', format: 'PDF' },
+  { mode: 'flyers', label: 'Table flyers', format: 'PDF' },
+  { mode: 'all', label: 'All assignments', format: 'PDF' },
+  { mode: 'vendor', label: 'One vendor’s assignment' },
+  { mode: 'social', label: 'Social media image' },
+] as const
+export type PrintMode = typeof printOptions[number]['mode']
+
+export function needsAssignments(mode: PrintMode) {
+  return ['vendor', 'all', 'flyers', 'directory'].includes(mode)
+}
+
+// The preview and quick downloads must use the same pages, including the active category.
+export function printPages(data: DocumentSlice, mode: PrintMode, category: string,
+  options: { vendorKey?: string; headline?: string; footer?: string } = {}): ExportDocument[] {
+  switch (mode) {
+    case 'floor': return [buildFloorImage(data)]
+    case 'category': return [buildCategoryMapImage(data, category)]
+    case 'map': return [buildShareDocument(data)]
+    case 'directory': return buildDirectoryPages(data)
+    case 'flyers': return buildTableFlyers(data)
+    case 'all': return assignedVendors(data).map(v => buildShareDocument(data, v.key))
+    case 'vendor': return [buildShareDocument(data, options.vendorKey)]
+    case 'social': return [buildSocialImage(data, options.headline ?? '', options.footer ?? '')]
+  }
+}
 
 const esc = (value: string) => value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]!))
 function lines(value: string, length: number): string[] {

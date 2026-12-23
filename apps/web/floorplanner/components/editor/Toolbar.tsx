@@ -6,11 +6,11 @@ import type { TableId } from '@floorplanner/domain/types'
 import { getPendingChangesMessage, hasPendingEditorChanges } from '@floorplanner/lib/editor-save-state'
 import { keepCurrentDeviceShow, saveCurrentShow } from '@floorplanner/lib/save-show'
 import Link from 'next/link'
-import { ArrowLeft, ChevronDown, Ellipsis, Printer, Redo2, Undo2 } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Ellipsis, Redo2, Undo2 } from 'lucide-react'
 import type { FloorplanEditorPageProps } from '@/app/floorplanner/editor-page'
 import { WorkspaceTabs, WorkspaceTools } from './WorkspaceTools'
 import ImportModal from './ImportModal'
-import ExportModal from './ExportModal'
+import PrintShareMenu from './PrintShareMenu'
 import LayoutManagerModal from './LayoutManagerModal'
 import HelpCheatSheetModal from './HelpCheatSheetModal'
 import BackgroundImageModal from './BackgroundImageModal'
@@ -46,7 +46,6 @@ export default function Toolbar({ theme, onToggleTheme, navigation }: ToolbarPro
 
   const [showImport, setShowImport] = useState<false | true | 'next' | 'sync'>(false)
   const [showFloorPlanImport, setShowFloorPlanImport] = useState(false)
-  const [showExport, setShowExport] = useState(false)
   const [showLayouts, setShowLayouts] = useState(false)
   const [savingShow, setSavingShow] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
@@ -257,10 +256,7 @@ export default function Toolbar({ theme, onToggleTheme, navigation }: ToolbarPro
               className="h-9 rounded-lg border border-slate-600 px-2 text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 sm:px-3">
               {savingShow ? 'Saving…' : 'Save'}
             </button>
-            <button onClick={() => { setShowExport(true); setOpenMenu(null) }} aria-label="Print & share" title="Print & share"
-              className="flex h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-2 text-xs font-semibold hover:bg-blue-500 sm:px-3">
-              <Printer size={16} aria-hidden /><span className="hidden sm:inline">Print &amp; share</span>
-            </button>
+            <PrintShareMenu onOpen={() => setOpenMenu(null)} />
             <button onClick={() => toggleMenu('more')} aria-label="More floor planner options" aria-haspopup="menu"
               aria-expanded={openMenu === 'more'} className="grid h-9 w-8 place-items-center rounded-lg hover:bg-slate-800 aria-expanded:bg-slate-800">
               <Ellipsis size={19} />
@@ -333,7 +329,6 @@ export default function Toolbar({ theme, onToggleTheme, navigation }: ToolbarPro
 
       {showImport && <ImportModal planning={showImport === true ? undefined : showImport} onClose={() => setShowImport(false)} />}
       {showFloorPlanImport && <BackgroundImageModal onClose={() => setShowFloorPlanImport(false)} />}
-      {showExport && <ExportModal onClose={() => setShowExport(false)} />}
       {showLayouts && <LayoutManagerModal onClose={() => setShowLayouts(false)} />}
       {showHelp && <HelpCheatSheetModal onClose={() => setShowHelp(false)} />}
 

@@ -66,7 +66,8 @@ const SECTIONS = [
       'Select `Add table` (T) or `Add row` (R), then click the floor. Use Repeat to keep placing. Press Esc when finished.',
       'Use `Ctrl+A` to select every table in the layout.',
       'Select tables and use `Edit` in the Tables toolbar to change dimensions.',
-      'Choose `Print & share` to export the map or `Review` (W) to check the layout.',
+      'In `Print & share`, choose a document to preview it or its file format to download it directly.',
+      'Use `Vendor CSV` for the private roster and `Public directory CSV` for names and table numbers. Use `Review` (W) to check the layout.',
     ],
   },
   {

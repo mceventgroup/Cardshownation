@@ -1916,7 +1916,7 @@ export default function KonvaCanvas() {
             const isCaseHighlighted = Boolean(showMode && showCaseHighlights && (assignedVendor?.cases ?? 0) > 0)
             const caseCount = assignedVendor?.cases ?? 0
             const caseHighlightColor = showMode && showSectionColors ? '#ea580c' : '#2563eb'
-            const fillColor = showMode
+            const fillColor = showMode || isCategoryView(showInventoryKey)
               ? showInventoryKey && isCategoryView(showInventoryKey)
                 ? categoryMapFill({ assigned: !!assignment, held: !!table.hold, categories: vendorCategories(assignedVendor) }, showInventoryKey)
                 : showInventoryKey

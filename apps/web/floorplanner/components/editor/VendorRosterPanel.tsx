@@ -15,7 +15,7 @@ import {
 import type { TableId, Vendor, VendorAssignment } from '@floorplanner/domain/types'
 import { resolveVendorBuckets, vendorDisplayName } from '@floorplanner/lib/vendor-resolution'
 import { inventoryGroups, rosterInventory, type InventoryFilter } from '@floorplanner/lib/show-inventory'
-import { downloadCSV, vendorReports } from '@floorplanner/domain/vendor-converter'
+import { downloadStaffRoster, downloadPublicDirectory, vendorReports } from '@floorplanner/domain/vendor-converter'
 import { autoAssignVendors } from '@floorplanner/domain/auto-assign'
 import { createAssignmentId } from '@floorplanner/lib/id'
 import { DRAFT_LAYOUT_ID } from '@floorplanner/lib/defaults'
@@ -502,13 +502,12 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
   }
 
   function exportRoster(publicOnly: boolean) {
-    const {staff, directory, personalNames} = vendorReports(tables, vendors, assignments)
+    const reports = vendorReports(tables, vendors, assignments)
     if (!publicOnly) {
-      if (window.confirm('Download all vendors, including emails, payments and notes? Keep this staff file private.')) downloadCSV('Private-vendor-roster.csv', staff)
-    } else if (!directory) {
-      setAssignmentMessage('The directory needs assigned vendors with unique table labels. Check for missing tables or unmatched assignments.')
-    } else if (window.confirm(`Export ${directory.length - 1} public names and their tables? ${personalNames} use a contact name. Confirm you have reviewed the names for sharing.`)) {
-      downloadCSV('Public-vendor-directory.csv', directory)
+      downloadStaffRoster(reports)
+    } else {
+      const error = downloadPublicDirectory(reports)
+      if (error) setAssignmentMessage(error)
     }
   }
 

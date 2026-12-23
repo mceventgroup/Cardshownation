@@ -3,16 +3,16 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useEditorStore } from '@floorplanner/store/index'
-import { exportVendorAssignmentsCsv, printVendorManifest, printVendorTableAssignments } from '@floorplanner/lib/export'
-import { buildDirectoryPages, buildFloorImage, buildSocialImage, buildTableFlyers, buildCategoryMapImage } from '@floorplanner/lib/show-kit'
+import { printVendorTableAssignments } from '@floorplanner/lib/export'
+import { needsAssignments, printOptions, printPages, type PrintMode } from '@floorplanner/lib/show-kit'
 import { CATEGORY_MAP_KEY, categoryChoices, isCategoryView, vendorCategories } from '@floorplanner/lib/inventory-categories'
-import { assignedVendors, assignmentText, buildShareDocument, downloadShareImage, downloadSharePdf, printShareDocuments } from '@floorplanner/lib/share-assignments'
+import { assignedVendors, assignmentText, downloadShareImage, downloadSharePdf, printShareDocuments } from '@floorplanner/lib/share-assignments'
 
-export default function ExportModal({ onClose }: { onClose: () => void }) {
+export default function ExportModal({ initialMode, onClose }: { initialMode: PrintMode; onClose: () => void }) {
   // Snapshot the show when opening so a batch always represents the same plan.
   const [data] = useState(() => useEditorStore.getState())
   const vendors = useMemo(() => assignedVendors(data), [data])
-  const [mode, setMode] = useState<'floor' | 'directory' | 'flyers' | 'social' | 'vendor' | 'all' | 'map' | 'category'>(isCategoryView(data.showInventoryKey) ? 'category' : 'floor')
+  const [mode, setMode] = useState(initialMode)
   const [categoryView, setCategoryView] = useState(isCategoryView(data.showInventoryKey) ? data.showInventoryKey! : CATEGORY_MAP_KEY)
   const categoryTables = useMemo(() => {
     const byTable = new Map(Object.values(data.vendorAssignments).map(a => [a.tableId, a.vendorId]))
@@ -26,10 +26,10 @@ export default function ExportModal({ onClose }: { onClose: () => void }) {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const selected = vendors.find(v => v.key === vendorKey)
-  const pages = useMemo(() => mode === 'floor' ? [buildFloorImage(data)] : mode === 'category' ? [buildCategoryMapImage(data, categoryView)] : mode === 'directory' ? buildDirectoryPages(data) : mode === 'flyers' ? buildTableFlyers(data) : mode === 'social' ? [buildSocialImage(data, headline, footer)] : mode === 'all' ? vendors.map(v => buildShareDocument(data, v.key)) : [buildShareDocument(data, mode === 'map' ? undefined : vendorKey || undefined)], [data, mode, vendorKey, vendors, headline, footer, categoryView])
+  const pages = useMemo(() => printPages(data, mode, categoryView, { vendorKey, headline, footer }), [data, mode, vendorKey, headline, footer, categoryView])
   const preview = pages[Math.min(page, pages.length - 1)]
   const title = `${data.settings.eventName || 'Card Show'}-${mode === 'vendor' ? selected?.displayName || 'assignment' : mode}`
-  const text = assignmentText(data, vendorKey)
+  const text = mode === 'vendor' ? assignmentText(data, vendorKey) : ''
   useEffect(() => {
     const prior = document.activeElement as HTMLElement | null
     const dialog = document.getElementById('print-share-dialog')!
@@ -55,21 +55,14 @@ export default function ExportModal({ onClose }: { onClose: () => void }) {
   return createPortal(<div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-3">
     <div id="print-share-dialog" role="dialog" aria-modal="true" aria-labelledby="print-share-title" tabIndex={-1} className="max-h-[92dvh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white text-slate-900 shadow-xl">
       <header className="flex items-center justify-between border-b p-5">
-        <div><h2 id="print-share-title" className="text-lg font-bold">Print &amp; share</h2><p className="text-sm text-slate-500">Email vendors → set up tables → promote your show.</p></div>
+        <h2 id="print-share-title" className="text-lg font-bold">Print &amp; share</h2>
         <button aria-label="Close print and share" disabled={busy} onClick={onClose} className={button}>Close</button>
       </header>
       <div className="grid gap-6 p-5 md:grid-cols-2">
         <div className="space-y-4">
-          <label className="block text-sm font-semibold">What do you need?
+          <label className="block text-sm font-semibold">Preview
             <select aria-label="What to print or share" value={mode} onChange={e => { setMode(e.target.value as typeof mode); setPage(0); setMessage(''); setError('') }} disabled={busy} className="mt-2 w-full rounded-xl border p-3">
-              <option value="floor">Floor image — email JPEG</option>
-              <option value="category">Category map - color-coded floor</option>
-              <option value="directory">Vendor list — email JPEG</option>
-              <option value="flyers" disabled={!vendors.length}>Table flyers — one flyer per vendor</option>
-              <option value="social">Social media — portrait image</option>
-              <option value="vendor" disabled={!vendors.length}>One vendor’s assignment</option>
-              <option value="all" disabled={!vendors.length}>All vendors — one page each</option>
-              <option value="map">Full show map + vendor directory</option>
+              {printOptions.map(item => <option key={item.mode} value={item.mode} disabled={!vendors.length && needsAssignments(item.mode)}>{item.label}</option>)}
             </select>
           </label>
           {!vendors.length && <p className="text-sm text-slate-600">Assign tables to a vendor to create their personal assignment map.</p>}
@@ -104,11 +97,6 @@ export default function ExportModal({ onClose }: { onClose: () => void }) {
           {busy && <p role="status" className="text-sm">Preparing your file…</p>}
           {message && <p role="status" className="text-sm text-green-700">{message}</p>}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-          <details className="border-t pt-3"><summary className="cursor-pointer text-sm font-semibold">Organizer tools</summary><div className="mt-3 flex flex-wrap gap-2">
-            <button className={button} disabled={busy} onClick={() => void act(() => printVendorManifest(data.tables, data.vendors, data.vendorAssignments, data.settings.eventName))}>Print check-in list</button>
-            <button className={button} disabled={busy} onClick={() => void act(() => printVendorManifest(data.tables, data.vendors, data.vendorAssignments, data.settings.eventName, { casesOnly: true }))}>Print case rentals</button>
-            <button className={button} disabled={busy} onClick={() => void act(() => exportVendorAssignmentsCsv(data.tables, data.vendors, data.vendorAssignments, data.room, data.settings.eventName))}>Download assignment spreadsheet</button>
-          </div></details>
         </div>
         <div className="min-w-0 rounded-xl bg-slate-100 p-3"><p className="mb-2 text-xs font-semibold text-slate-500">Preview • {pages.length} {pages.length === 1 ? 'page' : 'pages'}</p>
           {pages.length > 1 && <div className="mb-3 flex items-center justify-between gap-2"><button className={button} disabled={busy || page === 0} onClick={() => setPage(page - 1)}>Previous</button><span className="text-xs">{page + 1} / {pages.length}</span><button className={button} disabled={busy || page >= pages.length - 1} onClick={() => setPage(page + 1)}>Next</button></div>}

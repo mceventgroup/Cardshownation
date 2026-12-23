@@ -1,4 +1,4 @@
-import { needs } from './operations'
+import { due, needs } from './operations'
 import { registrationTime } from './registration'
 import Papa from 'papaparse'
 import { bookingIndex, bookingKey, bookingTier } from './booking-identity'
@@ -299,14 +299,14 @@ export function plannerCSV(rows: ImportRow[]) {
 export function downloadCSV(name: string, rows: string[][]) {
   const a = document.createElement('a')
   const csv = Papa.unparse(rows, { escapeFormulae: /^[\t\r\n]|^\s*[=+@＝＋－＠-]/, newline: '\r\n' }) + '\r\n'
-  a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}))
+  a.href = URL.createObjectURL(new Blob(['\uFEFF', csv], {type:'text/csv;charset=utf-8'}))
   a.download = name
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 2500)
 }
 
 export function vendorReports(tables: Record<string, TableObject>, vendors: Record<string, Vendor>, assignments: Record<string, VendorAssignment>) {
-  const staff = [[...template, 'Public name', 'Assigned', 'Still needed', 'Table Number', 'Rooms', 'Cases', 'Check', 'Standard requested', 'Premium requested', 'Attendance', 'Cases picked up', 'Cases returned', 'Total ($)', 'Deposit ($)', 'Cash ($)']]
+  const staff = [[...template, 'Public name', 'Assigned', 'Still needed', 'Table Number', 'Rooms', 'Cases', 'Check', 'Standard requested', 'Premium requested', 'Attendance', 'Cases picked up', 'Cases returned', 'Total ($)', 'Deposit ($)', 'Cash ($)', 'Balance due ($)', 'Standard assigned', 'Premium assigned', 'Locked']]
   const directory: string[][] = []
   const byVendor = new Map<string, TableObject[]>()
   const seen = new Set<string>()
@@ -341,7 +341,8 @@ export function vendorReports(tables: Record<string, TableObject>, vendors: Reco
     staff.push([v.firstName, v.lastName, v.companyName, v.email, v.tablesNeeded, v.premiumTables ? 'Mixed' : v.premium ? 'Premium' : 'Standard', v.tableSize,
       v.inventory, v.notes, v.paymentStatus, name, assigned.length, Math.max(0,v.tablesNeeded - assigned.length), labels,
       rooms.join(' | '), v.cases, flags.join(' | '),needs(v,false),needs(v,true),v.attendance??'waiting',
-      v.casesOut??0,v.casesReturned??0,...[v.totalCents,v.depositCents,v.cashCents].map(n=>n==null?'':(n/100).toFixed(2))].map(value => String(value ?? '')))
+      v.casesOut??0,v.casesReturned??0,...[v.totalCents,v.depositCents,v.cashCents,due(v)].map(n=>n==null?'':(n/100).toFixed(2)),
+      assigned.length-placedPremium,placedPremium,v.locked?'Yes':'No'].map(value => String(value ?? '')))
     if (assigned.length) {
       if (!name.trim()) invalid = true
       if (!v.companyName?.trim()) personalNames++
@@ -350,4 +351,17 @@ export function vendorReports(tables: Record<string, TableObject>, vendors: Reco
   }
   directory.sort((a,b) => a[0].localeCompare(b[0]))
   return { staff, personalNames, directory: invalid || !directory.length ? null : [['Public name','Table Number'], ...directory] }
+}
+
+export function downloadStaffRoster({ staff }: ReturnType<typeof vendorReports>) {
+  if (staff.length > 1 && window.confirm('Download all vendors, including emails, payments and notes? Keep this staff file private.')) {
+    downloadCSV('Private-vendor-roster.csv', staff)
+  }
+}
+
+export function downloadPublicDirectory({ directory, personalNames }: ReturnType<typeof vendorReports>) {
+  if (!directory) return 'The directory needs assigned vendors with unique table labels. Check for missing tables or unmatched assignments.'
+  if (window.confirm(`Export ${directory.length - 1} public names and their tables? ${personalNames} use a contact name. Confirm you have reviewed the names for sharing.`)) {
+    downloadCSV('Public-vendor-directory.csv', directory)
+  }
 }

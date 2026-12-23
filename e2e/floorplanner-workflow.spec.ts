@@ -14,10 +14,37 @@ async function openEditor(page: import("@playwright/test").Page, url = "/floorpl
   await expect(projectButton).toBeVisible();
 }
 
+test('show desk shares the editor with the map and stays usable on a phone', async ({ page }) => {
+  await openEditor(page)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const desk = page.getByRole('complementary', { name: 'Show desk' })
+  const canvas = page.locator('.konvajs-content')
+  await button('Show desk').click()
+  await expect(desk).toBeVisible()
+  await expect(button('Export vendor CSV')).toBeDisabled()
+  await expect.poll(async () => (await canvas.boundingBox())?.x ?? 0)
+    .toBeGreaterThanOrEqual((await desk.boundingBox())!.width - 1)
+  await button('Check-in').click()
+  await expect(desk.getByLabel('Filter bookings')).toBeVisible()
+  for (const width of [768, 390, 320]) {
+    await page.setViewportSize({ width, height: 680 })
+    await expect(button('Show desk')).toBeInViewport({ ratio: 1 })
+    await expect(button('Back to map')).toBeInViewport({ ratio: 1 })
+    expect(await desk.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await button('Back to map').click()
+    await expect(desk).toBeHidden()
+    await expect(canvas).toBeInViewport()
+    await button('Show desk').click()
+  }
+  await button('Tables').click()
+  await expect(desk).toBeHidden()
+})
+
 test('two tiers on one order import as one booking and a restored venue has no vendors',async({page})=>{
   await openEditor(page)
   const btn=(name:string)=>page.getByRole('button',{name,exact:true})
   await btn('Vendors').click()
+  await expect(btn('Export vendor CSV')).toBeDisabled()
   const dialog=page.getByRole('dialog',{name:'Import vendors'})
   await btn('Import vendors').click()
   await dialog.locator('textarea').fill('Order Number,Billing Company,Billing Email,Item Quantity,Table Type\n21,River,river@example.org,1,Premium\n21,River,river@example.org,2,Standard')
@@ -31,7 +58,7 @@ test('two tiers on one order import as one booking and a restored venue has no v
   await expect(dialog).toContainText('1 vendors added')
   await btn('View roster').click()
   await btn('Show desk').click()
-  const desk=page.getByRole('dialog',{name:'Show desk'})
+  const desk=page.getByRole('complementary',{name:'Show desk'})
   await expect(desk).toContainText('0/1 premium')
   await expect(desk).toContainText('0/2 standard')
   await btn('Files & offline').click()
@@ -51,7 +78,7 @@ test('owner previews a filtered public map, downloads a QR and revokes links and
   const {DEFAULT_SETTINGS}=await import('../apps/web/floorplanner/lib/defaults')
   const {publicMap}=await import('../apps/web/floorplanner/domain/public-map')
   const button=(name:string)=>page.getByRole('button',{name,exact:true})
-  const desk=page.getByRole('dialog',{name:'Show desk'})
+  const desk=page.getByRole('complementary',{name:'Show desk'})
   const actions:string[]=[]
   const key='abc123'
   let live=false,staff=false
@@ -140,7 +167,7 @@ test('show desk reviews purchases, locks mixed bookings and imports an encrypted
   await openEditor(page)
   const btn=(name:string)=>page.getByRole('button',{name,exact:true})
   const dialog=page.getByRole('dialog',{name:'Import vendors'})
-  const desk=page.getByRole('dialog',{name:'Show desk'})
+  const desk=page.getByRole('complementary',{name:'Show desk'})
   await btn('Vendors').click()
   async function preview(order:string) {
     await btn('Import vendors').click()
@@ -173,6 +200,23 @@ test('show desk reviews purchases, locks mixed bookings and imports an encrypted
   for(const [field,value] of [['total','200'],['deposit','80'],['cases','2']])await desk.locator('input[name='+field+']').fill(value)
   await btn('Save booking').click()
   await expect(desk).toContainText('$120.00 due')
+  await expect(page.getByRole('navigation',{name:'Floor planner tasks'}).getByRole('button',{name:'Show desk'})).toHaveAttribute('aria-current','page')
+  await expect(page.getByRole('dialog',{name:'Show desk'})).toHaveCount(0)
+  await expect(page.locator('.konvajs-content')).toBeInViewport()
+  await desk.getByLabel('Find vendor or table').fill('no matching vendors')
+  await expect(desk).toContainText('No matching bookings')
+  page.once('dialog',d=>d.accept())
+  const csvDownload=page.waitForEvent('download')
+  await btn('Export vendor CSV').click()
+  const roster=await csvDownload
+  expect(roster.suggestedFilename()).toBe('Private-vendor-roster.csv')
+  const Papa=(await import('papaparse')).default
+  const report=Papa.parse(await readFile(await roster.path(),'utf8'),{header:true,skipEmptyLines:true})
+  expect(report.errors).toEqual([])
+  expect(report.data).toEqual([expect.objectContaining({
+    Company:'Sunflower Cards', Email:'vendor@example.org', Assigned:'0', 'Still needed':'2',
+    'Standard requested':'1', 'Premium requested':'1', 'Balance due ($)':'120.00', Locked:'Yes',
+  })])
   await btn('Files & offline').click()
   await desk.getByPlaceholder('Venue or version name').fill('Ballroom')
   await btn('Save venue template').click()
@@ -218,7 +262,7 @@ test('temporary workspace discards device drafts and versions on reload',async({
   const url='/floorplanner/test-workspace?shared=1'
   await openEditor(page,url)
   const button=(name:string)=>page.getByRole('button',{name,exact:true})
-  const desk=page.getByRole('dialog',{name:'Show desk'})
+  const desk=page.getByRole('complementary',{name:'Show desk'})
   await button('Vendors').click()
   await button('Import vendors').click()
   const modal=page.getByRole('dialog',{name:'Import vendors'})
@@ -761,6 +805,7 @@ test("vertical rows place the requested count and measurements survive reload", 
   await page.getByRole('button', { name: 'Fit room', exact: true }).click();
   await page.screenshot({ path: 'test-results/floorplanner-measurements.png' });
   await page.getByRole('button', { name: 'Print & share', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Preview Floor plan' }).click();
   const imageDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download PNG' }).click();
   await (await imageDownload).saveAs('test-results/floorplanner-measurements-export.png');
@@ -983,9 +1028,9 @@ test('vendor sharing downloads real PDFs and images and prints one page per vend
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Auto-assign open booths' }).click();
   await page.getByRole('button', { name: 'Print & share', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Preview One vendor’s assignment' }).click();
   const dialog = page.getByRole('dialog', { name: 'Print & share' });
-  await expect(dialog.getByRole('combobox', { name: 'What to print or share' })).toHaveValue('floor');
-  await dialog.getByRole('combobox', { name: 'What to print or share' }).selectOption('vendor');
+  await expect(dialog.getByRole('combobox', { name: 'What to print or share' })).toHaveValue('vendor');
   await dialog.getByRole('combobox', { name: 'Vendor to share' }).selectOption({ label: 'Alpha Cards (1 tables)' });
   await expect(dialog.getByRole('textbox', { name: 'Message for email or Facebook' })).toHaveValue(/Alpha Cards.*River City Show/s);
   const previewSvg = decodeURIComponent((await dialog.getByAltText('Assignment map preview').getAttribute('src'))!.split(',').slice(1).join(','));
@@ -1073,6 +1118,7 @@ test('show preparation offers separate JPEGs, table signs, social graphics, and 
   await page.getByRole('spinbutton', { name: 'Cases for River City Cards' }).fill('3');
   await expect(page.getByText('3 cases reserved')).toBeVisible();
   await page.getByRole('button', { name: 'Print & share', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Preview Table flyers' }).click();
   const dialog = page.getByRole('dialog', { name: 'Print & share' });
   const choice = dialog.getByRole('combobox', { name: 'What to print or share' });
   const { readFile } = await import('node:fs/promises');

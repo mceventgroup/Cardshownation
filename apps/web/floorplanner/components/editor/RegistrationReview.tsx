@@ -62,7 +62,7 @@ export default function RegistrationReview({lines,mode,name,date,close,back}:{
           return setError('Could not update the roster. Review the bookings again.')
       } else state.createNextShow(name,date,plan.next)
       useEditorStore.getState().setWorkspaceTab('vendors')
-      useEditorStore.setState({planningMap:true})
+      useEditorStore.setState({planningMap:true,showInventoryKey:null})
       close()
     } catch { setError('Could not save this plan. Check device storage and back up the original before retrying.') }
   }
