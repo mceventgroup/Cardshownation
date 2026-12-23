@@ -1,5 +1,7 @@
 'use client'
 
+import { planningColors, planningKey } from '../../domain/registration-planning'
+
 // ─────────────────────────────────────────────────────────────────────────────
 // KONVA CANVAS
 //
@@ -141,6 +143,7 @@ export default function KonvaCanvas() {
   const showCaseHighlights = useEditorStore(selectShowCaseHighlights)
   const showSectionColors = useEditorStore(selectShowSectionColors)
   const showInventoryKey = useEditorStore(selectShowInventoryKey)
+  const planningMap = useEditorStore(s => s.planningMap)
 
   // Store actions
   const dispatch      = useEditorStore(s => s.dispatch)
@@ -1948,7 +1951,7 @@ export default function KonvaCanvas() {
                 draftPos={draftPositions[table.id] ?? null}
                 fillColor={spotlight && isActiveVendorTable ? '#fde047'
                   : spotlight && (reviewingVendor || assignment) ? '#e2e8f0'
-                  : table.hold ? '#c4b5fd' : fillColor}
+                  : table.hold ? '#c4b5fd' : planningMap && !showMode ? planningColors[planningKey(assignedVendor)] : fillColor}
                 vendorName={table.hold ? 'Held' : assignmentMap.get(table.id)?.vendorName}
                 vendorCategory={assignmentMap.get(table.id)?.vendorCategory ?? null}
                 isHoveredVendor={isHoveredVendorTable}

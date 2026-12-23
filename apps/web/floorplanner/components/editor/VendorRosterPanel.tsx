@@ -20,7 +20,7 @@ import { autoAssignVendors } from '@floorplanner/domain/auto-assign'
 import { createAssignmentId } from '@floorplanner/lib/id'
 import { DRAFT_LAYOUT_ID } from '@floorplanner/lib/defaults'
 
-export type VendorFilter = 'all' | 'open' | 'partial' | 'complete' | 'premium'
+export type VendorFilter = 'all' | 'open' | 'partial' | 'complete' | 'premium' | 'moves' | 'changed'
 type VendorSortKey =
   | 'registered'
   | 'company'
@@ -124,6 +124,8 @@ export const VENDOR_FILTERS: Array<{ id: VendorFilter; label: string }> = [
   { id: 'open', label: 'Open' },
   { id: 'partial', label: 'Partial' },
   { id: 'complete', label: 'Assigned' },
+  { id: 'moves', label: 'Move requests' },
+  { id: 'changed', label: 'Changed' },
   { id: 'premium', label: 'Premium' },
 ]
 
@@ -189,6 +191,10 @@ export function compressTableLabels(labels: string[]): string {
 
 function matchesFilter(summary: VendorSummary, filter: VendorFilter): boolean {
   switch (filter) {
+    case 'moves':
+      return !!summary.vendor?.moveRequested
+    case 'changed':
+      return summary.vendor?.planningStatus === 'changed'
     case 'open':
       return summary.open > 0
     case 'complete':
@@ -323,6 +329,7 @@ export function useVendorGridData(
           summary.category,
           summary.paymentStatus,
           summary.notes,
+          summary.vendor?.moveReason ?? '',
           summary.tables.join(' '),
           summary.tableSize,
           summary.inventory,
@@ -891,7 +898,15 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
                   <div className={`${cellClass('text-left')} py-1 text-slate-600`}>{summary.email || '-'}</div>
                   <div className={`${cellClass('text-left')} py-1 text-slate-600`}>{summary.category || '-'}</div>
                   <div className={`${cellClass('text-left')} py-1 text-slate-600`}>{summary.paymentStatus || '-'}</div>
-                  <div className={`${cellClass('text-left')} py-1 text-slate-600`}>{summary.notes || '-'}</div>
+                  <div className={`${cellClass('text-left')} py-1 text-slate-600`}>
+                    {summary.vendor && <label className="flex items-center gap-1 text-xs text-purple-900">
+                      <input type="checkbox" checked={!!summary.vendor.moveRequested} onChange={e=>updateVendor(summary.vendor!.id,{moveRequested:e.target.checked})}/>Move requested
+                    </label>}
+                    {summary.vendor?.moveRequested && <input aria-label={'Move reason for '+summary.company}
+                      className="w-full rounded border px-1" placeholder="Preferred location or reason" maxLength={300}
+                      value={summary.vendor.moveReason ?? ''} onChange={e=>updateVendor(summary.vendor!.id,{moveReason:e.target.value})}/>}
+                    {summary.notes || ''}
+                  </div>
                   <div className={`${cellClass('text-left')} py-1 text-slate-700`}>
                     {summary.vendor ? (
                       <label className="flex items-center justify-center">
@@ -1003,6 +1018,8 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
           <button key={summary.key} disabled={!summary.vendor} onClick={() => { setActiveVendor(summary.vendor!.id)
             if (window.matchMedia('(max-width: 767px)').matches) useEditorStore.getState().setWorkspacePanel(null) }} onMouseEnter={() => summary.vendor && setHoveredVendor(summary.vendor.id)} onMouseLeave={() => setHoveredVendor(null)} aria-pressed={summary.vendor?.id === activeVendorId} className={`block w-full rounded-xl border p-3 text-left ${summary.vendor?.id === activeVendorId ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
             <span className="block break-words text-sm font-medium text-slate-900">{summary.company}</span>
+            {summary.vendor?.moveRequested ? <span className="block break-words text-xs font-bold text-purple-800">Move requested · {summary.vendor.moveReason}</span> :
+              summary.vendor?.planningStatus && <span className="text-xs font-semibold capitalize text-blue-900">{summary.vendor.planningStatus}</span>}
             <span className="mt-1 block text-xs text-slate-600">{summary.vendor?.locked ? 'Locked · ' : ''}{summary.open === 0 ? 'Assigned' : summary.assigned > 0 ? 'Partial' : 'Open'} · {summary.assigned}/{summary.need} assigned · {summary.open} open{summary.vendor?.premiumTables ? ' · '+summary.vendor.premiumTables+' premium' : summary.isPremium ? ' · Premium' : ''}</span>
             <span className="mt-1 block break-words text-xs font-medium text-teal-800">{summary.inventory || 'Inventory not listed'}</span>
             {summary.tables.length > 0 && <span className="mt-1 block break-words text-xs text-slate-500">Tables: {compressTableLabels(summary.tables)}</span>}
@@ -1012,6 +1029,14 @@ export default function VendorRosterPanel({ search, onSearchChange, filter, onFi
       <div className="shrink-0 space-y-2 border-t border-slate-200 bg-slate-50 p-3">
         {activeVendor ? <>
           <p className="text-xs text-slate-700">{reviewingVendor ? 'Viewing' : 'Assigning:'} <strong>{vendorDisplayName(activeVendor)}</strong>{activeSummary ? ` · ${activeSummary.open} open` : ''}</p>
+          <label className="flex items-center gap-1 text-xs font-medium text-purple-900">
+            <input type="checkbox" checked={!!activeVendor.moveRequested} onChange={e=>updateVendor(activeVendor.id,{moveRequested:e.target.checked})}/>Move requested
+          </label>
+          {activeVendor.moveRequested && <>
+            <input aria-label="Move reason" maxLength={300} className="w-full rounded border px-2 py-1 text-xs" placeholder="Preferred location or reason"
+              value={activeVendor.moveReason ?? ''} onChange={e=>updateVendor(activeVendor.id,{moveReason:e.target.value})}/>
+            {activeVendor.locked && <p className="text-xs">Unlock in Show desk when ready to move.</p>}
+          </>}
           {activeSummary?.inventory && <p className="line-clamp-2 break-words text-xs text-teal-800" title={activeSummary.inventory}>{activeSummary.inventory}</p>}
           <div className="flex flex-wrap gap-2">
             {reviewingVendor ? !activeVendor.locked && (

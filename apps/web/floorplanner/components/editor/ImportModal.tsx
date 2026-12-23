@@ -1,6 +1,8 @@
 'use client'
 
 import { reconcile } from '../../domain/reconcile'
+import RegistrationReview from './RegistrationReview'
+import type { PlanningMode } from '../../domain/registration-planning'
 import { needs, type BookingChange } from '../../domain/operations'
 import { vendorDisplayName } from '../../lib/vendor-resolution'
 import Papa from 'papaparse'
@@ -84,7 +86,10 @@ function structuredRowsToCsv(rows: StructuredImportRow[]): string {
   return [header, ...body].join('\n')
 }
 
-export default function ImportModal({ onClose }: { onClose: () => void }) {
+export default function ImportModal({ onClose, planning }: { onClose: () => void, planning?: PlanningMode }) {
+  const title = planning === 'next' ? 'Create next show' : planning === 'sync' ? 'Sync registrations' : 'Import vendors'
+  const [nextName,setNextName] = useState('')
+  const [nextDate,setNextDate] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
   const file = useRef<HTMLInputElement>(null)
   const session = useEditorStore(s => s.importSession)
@@ -225,7 +230,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
     setEvent(events.length === 1 ? events[0] : '')
     setSource(parsed)
     setMapping(detected.mapping)
-    setUseLabels(Boolean(detected.mapping.tableNumber))
+    setUseLabels(!planning && Boolean(detected.mapping.tableNumber))
     setSize('')
     setInherit(detected.shopify)
     setProducts(new Set())
@@ -243,6 +248,8 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
     useEditorStore.getState().startImportSession(parsed, normalized)
   }
   async function review() {
+    if (planning === 'next' && (!nextName.trim() || !nextDate || nextName.trim().toLowerCase() === show.trim().toLowerCase()))
+      return setError('Enter a distinct show name and date on the first step.')
     const effective = { ...mapping, tableNumber: useLabels ? mapping.tableNumber : null }
     const used = Object.values(effective).filter(Boolean)
     if (new Set(used).size !== used.length) return setError('Match each source column only once.')
@@ -256,7 +263,8 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
     try {
       const prepared = await fingerprintOrders(next, detectSource(source.headers).provider)
       if (!dialog.current?.open || useEditorStore.getState().documentGeneration !== opened) return
-      stage(prepared)
+      if (planning) setLines(prepared)
+      else stage(prepared)
       setIssuesOnly(false)
       setPage(0)
       setStep(3)
@@ -282,7 +290,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
   const combined = lines.filter(line => line.combinedInto).length
   const shortfall = [standardShort && (standardShort + ' standard'), premiumShort && (premiumShort + ' premium')].filter(Boolean).join(' and ')
   const tooMany = total > 5000 || rosterSize + accepted.length > 5000
-  const proposals = step === 3 ? reconcile(lines,vendors,tables,assignments) : []
+  const proposals = step === 3 && !planning ? reconcile(lines,vendors,tables,assignments) : []
   const canApply = Boolean(!tooMany && confirmed && (accepted.length ? session && csvImportModule.isReadyToApply(session) :
     changes.length && !summary?.conflictRows))
   const describe = (v:BookingChange['before']) => needs(v,false) + ' standard, ' + needs(v,true) + ' premium · ' + v.paymentStatus
@@ -327,11 +335,11 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
     .filter(({row,line}) => !issuesOnly || row?.conflict || line.excluded || !line.data.companyName.trim())
   const lastPage = Math.max(0,Math.ceil(visible.length / pageSize) - 1)
   const currentPage = Math.min(page,lastPage)
-  return <dialog ref={dialog} onCancel={onClose} aria-label="Import vendors"
+  return <dialog ref={dialog} onCancel={onClose} aria-label={title}
     className="fixed inset-0 m-auto max-h-[96dvh] w-[96vw] max-w-5xl overflow-hidden rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/50">
     <div className="flex max-h-[94dvh] min-h-0 flex-col text-sm">
       <header className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 px-4 py-3">
-        <h2 className="min-w-0 truncate text-base font-bold">Import vendors <span className="ml-2 text-sm font-normal text-slate-500">{show}</span></h2>
+        <h2 className="min-w-0 truncate text-base font-bold">{title} <span className="ml-2 text-sm font-normal text-slate-500">{show}</span></h2>
         <button aria-label="Close import" onClick={onClose} className="rounded-lg p-2 hover:bg-slate-100"><X size={18}/></button>
       </header>
       {step < 4 && <ol className="grid shrink-0 grid-cols-3 border-b border-slate-200 bg-slate-50 text-center text-xs sm:text-sm">
@@ -340,6 +348,16 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
       </ol>}
       <div key={step} inert={loading && step === 2} className="min-h-0 space-y-4 overflow-auto overscroll-contain p-4 sm:p-5">
         {step === 1 && <>
+          {planning && <section className="space-y-3 rounded-xl bg-slate-50 p-4">
+            {planning === 'next' ? <>
+              <p>Start from <strong>{show || 'this layout'}</strong>. Returning vendors keep their tables. The new device copy starts with fresh orders, payments and check-in.</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label>New show name<input className={input} maxLength={120} value={nextName} onChange={e=>setNextName(e.target.value)}/></label>
+                <label>New show date<input type="date" className={input} value={nextDate} onChange={e=>setNextDate(e.target.value)}/></label>
+              </div>
+            </> : <p>Refresh <strong>{show || 'this show'}</strong>. Missing bookings stay in place unless you choose to remove them. Unlock changed bookings in Show desk first.</p>}
+            <p className="text-xs text-slate-600">Use the complete registration list for one show. Quantities replace previous totals. Include a Move Request column for preferred locations, or flag moves during review.</p>
+          </section>}
           <div className="flex flex-wrap gap-2">
             <button className={mode === 'file' ? primary : button} onClick={() => setMode('file')}>File or paste</button>
             <button className={mode === 'grid' ? primary : button} onClick={() => setMode('grid')}>Spreadsheet view</button>
@@ -393,7 +411,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
             <strong>{detectSource(source.headers).provider} · {source.rowCount} records</strong>
             <span className="text-xs text-slate-600">Use the item quantity. Order totals cannot tell you how many tables were booked.</span>
           </div>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{mainKeys.map(column)}</div>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{mainKeys.filter(k=>!planning || k!=='tableNumber').map(column)}</div>
           <details className="rounded-lg border border-slate-200 px-3 py-2">
             <summary className="cursor-pointer font-medium">Size, inventory, notes, refunds and other fields</summary>
             <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">{otherKeys.map(column)}
@@ -402,7 +420,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
             </div>
           </details>
           <p className="text-xs text-slate-600">Auto-assignment uses the earliest registration first. {mapping.registered ? source.rows.filter(r => !valueOf(r,mapping.registered)).length + ' missing dates.' : 'No registration date matched.'} Undated bookings follow in roster order.</p>
-          {mapping.tableNumber && <label className="block"><input type="checkbox" checked={useLabels}
+          {!planning && mapping.tableNumber && <label className="block"><input type="checkbox" checked={useLabels}
             onChange={e => {setUseLabels(e.target.checked);setOneEach(false)}}/> Use table labels to place vendors. Leave unchecked to import the roster only.</label>}
           {!mapping.quantity && <div className="rounded-lg bg-amber-50 p-3 text-amber-900">{useLabels && mapping.tableNumber
             ? 'Quantity will come from table labels. Each row must have a label or a mapped quantity.'
@@ -429,7 +447,9 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
             </> : <p>No product filter. Make sure the file contains only table reservations or match the item column above.</p>}
           </section>
         </>}
-        {step === 3 && <>
+        {step === 3 && planning && <RegistrationReview mode={planning} name={nextName.trim()} date={nextDate}
+          lines={lines} close={onClose} back={()=>{setError('');setStep(2)}} />}
+        {step === 3 && !planning && <>
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-6" aria-live="polite">
             {[[accepted.length,'New vendors'],[total,'Requested'],[premium,'Premium'],[placed,'Placed'],[source.rowCount-lines.length+lines.filter(l=>l.excluded && !l.combinedInto).length+(summary?.skippedRows || 0),'Excluded'],[summary?.conflictRows || 0,'Conflicts']].map(([value,label]) =>
               <div key={label} className="rounded-xl bg-slate-100 px-3 py-2"><strong className="block text-xl text-blue-800">{value}</strong><span className="text-xs text-slate-600">{label}</span></div>)}
@@ -557,7 +577,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
           <p>Use Undo to reverse this import in one step.</p>
         </div>}
       </div>
-      <footer className="shrink-0 space-y-2 border-t border-slate-200 bg-slate-50 p-3">
+      {(!planning || step !== 3) && <footer className="shrink-0 space-y-2 border-t border-slate-200 bg-slate-50 p-3">
         {error && <p role="alert" className="text-sm font-medium text-red-700">{error}</p>}
         {step === 3 && (tooMany ? <p role="alert">Reduce this import to 5,000 requested tables and a roster of at most 5,000 vendors.</p> : summary?.conflictRows ? <p role="status" className="text-amber-900">Resolve or exclude {summary.conflictRows} {summary.conflictRows === 1 ? 'row' : 'rows'} before importing.</p> :
           accepted.length || changes.length ? <label className="flex items-start gap-2 text-xs sm:text-sm">
@@ -565,7 +585,10 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
             I checked the show, public names, quantities, tiers, payments and excluded rows. Backups and vendor CSVs contain private data.</label> : <p role="status">No new vendors to import. The roster is unchanged.</p>)}
         <div className={step === 3 ? 'grid grid-cols-2 gap-2 sm:flex sm:items-center sm:justify-between' : 'flex items-center justify-between gap-2'}>
           {step < 4 && <button disabled={loading} className={button} onClick={() => { if (step === 1) onClose(); else { cancel(); setStep(step-1);setError('') } }}>{step === 1 ? 'Cancel' : 'Back'}</button>}
-          {step === 1 && <button className={primary} disabled={loading || !(mode === 'file' ? text.trim() : structuredRows.some(r => Object.values(r).some(v => v.trim())))} onClick={parse}>Match columns</button>}
+          {step === 1 && <button className={primary} disabled={loading || !(mode === 'file' ? text.trim() : structuredRows.some(r => Object.values(r).some(v => v.trim())))} onClick={()=>{
+            if (planning==='next' && (!nextName.trim() || !nextDate || nextName.trim().toLowerCase()===show.trim().toLowerCase())) return setError('Enter a distinct new show name and date.')
+            parse()
+          }}>Match columns</button>}
           {step === 2 && <button className={primary} disabled={loading} onClick={review}>{loading ? 'Checking orders…' : 'Review vendors'}</button>}
           {step === 3 && <>
             <button className={button} onClick={() => useEditorStore.getState().saveLayoutToFile()}>Back up show</button>
@@ -574,7 +597,7 @@ export default function ImportModal({ onClose }: { onClose: () => void }) {
           </>}
           {step === 4 && <button className={primary + ' ml-auto'} onClick={() => {useEditorStore.getState().setWorkspacePanel('roster');onClose()}}>View roster</button>}
         </div>
-      </footer>
+      </footer>}
     </div>
   </dialog>
 }

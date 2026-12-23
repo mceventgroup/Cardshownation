@@ -149,6 +149,10 @@ export interface VendorAssignment {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface Vendor {
+  planningStatus?: 'returning' | 'changed' | 'new'
+  moveRequested?: boolean
+  moveReason?: string
+  lastMoveRequest?: string
   registeredAt?: number
   /** Present only when a single booking spans both tiers. */
   premiumTables?: number

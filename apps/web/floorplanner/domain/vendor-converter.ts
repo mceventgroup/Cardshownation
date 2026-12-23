@@ -20,6 +20,7 @@ export const filters = {
 }
 export type SourceMapping = FieldMapping & Record<keyof typeof filters, string | null>
 export type OrderLine = {
+  moveRequest?: string
   record: number
   registeredAt?: number
   premiumTables?: number
@@ -110,6 +111,7 @@ export function convertOrders(
     orderInfo.set(id, info)
   }
   const lines: OrderLine[] = []
+  const moveColumn = source.headers.find(h => /^(move requested|move request|request to move|move reason|placement request)$/i.test(h.trim()))
   for (const [i, r] of source.rows.entries()) {
     const product = valueOf(r, mapping.product)
     if (!inShow(r) || (mapping.product && !products.has(product))) continue
@@ -144,6 +146,9 @@ export function convertOrders(
         : ['paid','partial','unpaid','comped'].includes(pay) ? pay : 'unknown'
     }
     lines.push({ record: i + 1, netQuantity: /^quantity\s*\(-\s*refund\)$/i.test(mapping.quantity ?? ''), registeredAt: registrationTime(valueOf(r, mapping.registered)), order, product, variation, data, status, blocked, excluded: Boolean(blocked) })
+    const request = moveColumn && r[moveColumn]?.trim()
+    if (request && !/^(no|false|0|none|no preference|same spot|keep my previous location)$/i.test(request))
+      lines[lines.length-1].moveRequest = request.slice(0,300)
   }
   return lines
 }

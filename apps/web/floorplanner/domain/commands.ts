@@ -388,6 +388,7 @@ export interface TableHoldCommand extends CommandBase {
 }
 
 export type LayoutCommand =
+  | (CommandBase & { type: 'SYNC_REGISTRATIONS', before: import('./registration-planning').Roster, after: import('./registration-planning').Roster })
   | TableHoldCommand
   | RemoveVendorsCommand
   | UpdateMeasurementsCommand

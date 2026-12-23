@@ -155,6 +155,10 @@ function parseVendor(value: unknown, label: string): Vendor {
       throw new Error('Invalid booking date.')
   }
   const day: Partial<Vendor> = {}
+  if (record.planningStatus === 'returning' || record.planningStatus === 'new' || record.planningStatus === 'changed') day.planningStatus = record.planningStatus
+  if (record.moveRequested !== undefined) day.moveRequested = expectBoolean(record.moveRequested, label + '.moveRequested')
+  if (record.moveReason !== undefined) day.moveReason = expectString(record.moveReason, label + '.moveReason').slice(0, 300)
+  if (record.lastMoveRequest !== undefined) day.lastMoveRequest = expectString(record.lastMoveRequest, label + '.lastMoveRequest').slice(0, 300)
   for (const key of ['premiumTables','checkedInAt','totalCents','depositCents','cashCents','casesOut','casesReturned'] as const) {
     if (record[key] == null) continue
     const n = expectNumber(record[key], label + '.' + key)

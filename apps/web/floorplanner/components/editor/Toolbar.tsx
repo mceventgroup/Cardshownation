@@ -44,7 +44,7 @@ export default function Toolbar({ theme, onToggleTheme, navigation }: ToolbarPro
   const selectedIds = useEditorStore(selectSelectedIds)
   const tables = useEditorStore(selectTables)
 
-  const [showImport, setShowImport] = useState(false)
+  const [showImport, setShowImport] = useState<false | true | 'next' | 'sync'>(false)
   const [showFloorPlanImport, setShowFloorPlanImport] = useState(false)
   const [showExport, setShowExport] = useState(false)
   const [showLayouts, setShowLayouts] = useState(false)
@@ -274,6 +274,8 @@ export default function Toolbar({ theme, onToggleTheme, navigation }: ToolbarPro
             <div className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">Start or open</div>
             {[
               ['New show', 'Keep this show and start a fresh plan', handleStartNewLayout],
+              ['Create next show', 'Compare registrations and keep returning vendors in place', () => { setOpenMenu(null); setShowImport('next') }],
+              ['Sync registrations', 'Review updated orders for this show', () => { setOpenMenu(null); setShowImport('sync') }],
               ['Open saved show', 'Browse device and account saves', openBrowserLayouts],
               ['Open backup file', 'Load a .json floor plan', openFilePicker],
             ].map(([label, description, action]) => (
@@ -329,7 +331,7 @@ export default function Toolbar({ theme, onToggleTheme, navigation }: ToolbarPro
         </button>
       )} />
 
-      {showImport && <ImportModal onClose={() => setShowImport(false)} />}
+      {showImport && <ImportModal planning={showImport === true ? undefined : showImport} onClose={() => setShowImport(false)} />}
       {showFloorPlanImport && <BackgroundImageModal onClose={() => setShowFloorPlanImport(false)} />}
       {showExport && <ExportModal onClose={() => setShowExport(false)} />}
       {showLayouts && <LayoutManagerModal onClose={() => setShowLayouts(false)} />}

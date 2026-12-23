@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+import { planningColors } from '../../domain/registration-planning'
 import { Armchair, Grid2X2, Hand, Hash, Keyboard, Lock, LockOpen, MousePointer2, Pencil, Plus, Rows3, Ruler, Scan, X } from 'lucide-react'
 import { useEditorStore, selectSelectedRowId, type ActiveTool, type WorkspacePanel, type WorkspaceTab } from '@floorplanner/store/index'
 import { CATEGORY_MAP_KEY } from '@floorplanner/lib/inventory-categories'
@@ -157,6 +158,7 @@ export function WorkspaceTools({ selectionActions, historyActions }: { selection
   const tab = useEditorStore(s => s.workspaceTab)
   const tool = useEditorStore(s => s.activeTool)
   const [desk,setDesk] = useState(false)
+  const planning = useEditorStore(s=>s.planningMap)
   const roomLocked = useEditorStore(s => s.settings.roomLocked)
   const toggleRoomLock = useEditorStore(s => s.toggleRoomLock)
   const selected = useEditorStore(s => [...s.selectedIds].filter(id => s.tables[id]).length)
@@ -199,9 +201,19 @@ export function WorkspaceTools({ selectionActions, historyActions }: { selection
           state.setShowInventoryKey(CATEGORY_MAP_KEY)
         }}>Category map</button>}
         {(tab === 'vendors' || tab === 'review') && <button className={control+' bg-blue-50 font-semibold text-blue-800'} onClick={()=>setDesk(true)}>Show desk</button>}
+        {(tab === 'vendors' || tab === 'review' || planning) && <button className={control} aria-pressed={planning}
+          onClick={()=>useEditorStore.setState({planningMap:!planning})}>Planning map</button>}
         {desk && <ShowDesk close={()=>setDesk(false)}/>}
         {historyActions}
       </div>
+      {planning && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t bg-slate-50 px-3 py-1.5 text-xs">
+        <strong>Staff view</strong>
+        {Object.entries(planningColors).map(([key,color])=><span className="inline-flex items-center gap-1.5" key={key}>
+          <span className="size-3 rounded-sm border border-slate-400" style={{backgroundColor:color}}/>
+          {{returning:'Returning',move:'Move requested',changed:'Booking changed',open:'Available',new:'New'}[key]}
+        </span>)}
+        <button className="ml-auto underline" onClick={()=>useEditorStore.setState({planningMap:false})}>Hide colors</button>
+      </div>}
       {placing && <PlacementOptions key={tool} />}
     </div>
   )

@@ -82,6 +82,7 @@ function applyDocumentSliceToState(state: EditorState, slice: DocumentSlice): vo
   state.showCaseHighlights = false
   state.showSectionColors = false
   state.showInventoryKey = null
+  state.planningMap = false
   state.reviewUnassignedTables = false
   state.history = { ...EMPTY_HISTORY, past: [], future: [] }
 }
@@ -187,6 +188,7 @@ export interface EditorState {
   showCaseHighlights: boolean
   showSectionColors: boolean
   showInventoryKey: string | null
+  planningMap: boolean
   reviewUnassignedTables: boolean
   stageScale: number
   stagePosition: Point
@@ -245,6 +247,7 @@ export interface EditorState {
   clearLayout: () => void
   saveCurrentLayout: () => void
   saveCurrentLayoutAs: (name: string) => string
+  createNextShow: (name: string, date: string, roster: import('../domain/registration-planning').Roster) => void
   switchToLayout: (layoutId: string) => boolean
   saveLayoutToFile: () => void
   loadLayoutFromFile: (file: File) => Promise<string | null>
@@ -332,6 +335,7 @@ export const useEditorStore = create<EditorState>()(
     showCaseHighlights: false,
     showSectionColors: false,
     showInventoryKey: null,
+    planningMap: false,
     reviewUnassignedTables: false,
     stageScale:    1,
     stagePosition: { x: 0, y: 0 },
@@ -401,7 +405,7 @@ export const useEditorStore = create<EditorState>()(
       let warning: string | null = null
       if (!approvePlacement(get(), command, message => { warning = message })) return false
       if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined' &&
-        ['APPLY_IMPORT','REMOVE_VENDORS','BATCH_ASSIGN_VENDORS','CLEAR_VENDOR_ASSIGNMENTS','DELETE_TABLES','DELETE_ROW'].includes(command.type)
+        ['SYNC_REGISTRATIONS','APPLY_IMPORT','REMOVE_VENDORS','BATCH_ASSIGN_VENDORS','CLEAR_VENDOR_ASSIGNMENTS','DELETE_TABLES','DELETE_ROW'].includes(command.type)
         && !(command.type === 'APPLY_IMPORT' && !command.createdVendors.length && command.changes?.length === 1 && !get().importSession)) {
         const slice = extractDocumentSlice(get())
         void checkpoint(slice, slice.settings.eventName + ' · before ' + command.type.toLowerCase().replaceAll('_',' '))
@@ -434,7 +438,7 @@ export const useEditorStore = create<EditorState>()(
         const previousNumbers = new Map(Object.values(state.tables).map(table => [table.id, numberingFields(table)]))
         // Apply the command to document state
         applyCommand(state, command)
-        if (command.type === 'REMOVE_VENDORS') {
+        if (command.type === 'REMOVE_VENDORS' || command.type === 'SYNC_REGISTRATIONS') {
           state.activeVendorId = null
           state.reviewingVendor = false
           state.hoveredVendorId = null
@@ -487,7 +491,7 @@ export const useEditorStore = create<EditorState>()(
 
         state.placementWarning = null
         reverseCommand(state, command)
-        if (command.type === 'APPLY_IMPORT') {
+        if (command.type === 'APPLY_IMPORT' || command.type === 'SYNC_REGISTRATIONS') {
           state.activeVendorId = null
           state.reviewingVendor = false
           state.hoveredVendorId = null
@@ -515,7 +519,7 @@ export const useEditorStore = create<EditorState>()(
         const command = future[future.length - 1]
 
         applyCommand(state, command)
-        if (command.type === 'REMOVE_VENDORS') {
+        if (command.type === 'REMOVE_VENDORS' || command.type === 'SYNC_REGISTRATIONS') {
           state.activeVendorId = null
           state.reviewingVendor = false
           state.hoveredVendorId = null
@@ -1011,6 +1015,30 @@ export const useEditorStore = create<EditorState>()(
         draft.saveError = null
         draft.lastLocalSaveAt = new Date().toISOString()
         draft.activeDocumentLabel = draft.settings.eventName.trim() || 'Untitled show'
+      })
+    },
+
+    createNextShow(name, date, roster) {
+      const previous = extractDocumentSlice(get())
+      // Keep detached files and unnamed drafts accessible after the switch.
+      if (getActiveLayoutEntry()) {
+        if (saveToLocalStorage(previous)) throw new Error('Could not save the original show.')
+      } else saveLayoutAs(previous.settings.eventName.trim() || 'Previous show', previous)
+      const slice = { ...previous, ...roster, settings: { ...previous.settings, eventName:name, eventDate:date,
+        upcomingShow1Date:'', upcomingShow1Location:'', upcomingShow2Date:'', upcomingShow2Location:'',
+        upcomingShow3Date:'', upcomingShow3Location:'' } }
+      saveLayoutAs(name, slice)
+      set(state => {
+        applyDocumentSliceToState(state, slice)
+        state.activeDocumentSource = 'browser'
+        state.activeDocumentLabel = name
+        state.activeCloudLayoutId = null
+        state.activeCloudLayoutName = null
+        state.activeCloudLayoutRevision = null
+        state.lastCloudSyncHash = null
+        state.lastFileSyncHash = null
+        state.lastCloudSaveAt = null
+        state.lastFileSaveAt = null
       })
     },
 
