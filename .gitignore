@@ -62,3 +62,4 @@ Thumbs.db
 .env*
 .local-import/
 __pycache__/
+next-env.d.ts
