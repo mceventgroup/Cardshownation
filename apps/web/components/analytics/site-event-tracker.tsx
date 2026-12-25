@@ -90,7 +90,6 @@ export function SiteEventTracker({
         if (destination.origin !== window.location.origin) {
           googleEvent("outbound_click", {
             link_domain: destination.hostname,
-            link_url: destination.href,
             source: pathname,
           });
           metaCustomEvent("OutboundClick", {

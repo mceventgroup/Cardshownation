@@ -7,9 +7,9 @@ export async function onRequestError(
 ) {
   console.error("[request-error]", {
     digest: error.digest,
-    message: error.message,
     method: request.method,
-    path: request.path,
+    // Request URLs and exception messages may contain recovery tokens, email
+    // addresses, SQL parameters or credentials. Log the route template instead.
     route: context.routePath,
     routeType: context.routeType,
   });

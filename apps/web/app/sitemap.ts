@@ -7,12 +7,15 @@ import { isFixtureMode } from "@/lib/data-mode";
 import { MIN_INDEXABLE_CITY_SHOWS } from "@/lib/city-seo";
 import { DALLAS_FORT_WORTH_CITIES, DALLAS_FORT_WORTH_PATH, getDallasFortWorthCalendar, getWeekendCalendar, WISCONSIN_WEEKEND_PATH } from "@/lib/local-calendars";
 import { getPublicCalendarShows } from "@/lib/public-directory";
+import { SITE_URL } from "@/lib/site-url";
+import { isSiteIndexable } from "@/site-indexing";
 
-const BASE_URL = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ?? "https://cardshownation.com";
+const BASE_URL = SITE_URL;
 
 export const revalidate = 3600;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  if (!isSiteIndexable()) return [];
   const staticPages: MetadataRoute.Sitemap = [
     { url: BASE_URL, priority: 1.0, changeFrequency: "daily" },
     { url: `${BASE_URL}/card-shows`, priority: 0.9, changeFrequency: "daily" },

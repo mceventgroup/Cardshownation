@@ -33,6 +33,20 @@ export function SubmitShowFormSteps({ categories, inputClass, states, timeOption
   const [checkingDuplicate, setCheckingDuplicate] = useState(false);
   const [sendDuplicateForReview, setSendDuplicateForReview] = useState(false);
   const [venueSuggestions, setVenueSuggestions] = useState<Array<{ id: string; name: string; address1: string; city: string; state: string }>>([]);
+  useEffect(() => {
+    setVenueSuggestions([]);
+    if (venueName.trim().length < 2) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/venues/suggestions?q=${encodeURIComponent(venueName)}&state=${encodeURIComponent(state)}`, { signal: controller.signal });
+        if (response.ok && !controller.signal.aborted) setVenueSuggestions((await response.json()).venues ?? []);
+      } catch {
+        // Suggestions are optional; entered details remain usable offline.
+      }
+    }, 300);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [venueName, state]);
   const dailyDates = useMemo(() => {
     if (!isMultiDay || !startDate || !endDate) return [];
     return listDateRange(startDate, endDate);
@@ -142,7 +156,7 @@ export function SubmitShowFormSteps({ categories, inputClass, states, timeOption
           <div className="grid gap-5 sm:grid-cols-2">
             <div>
               <label htmlFor="venueName" className="mb-2 block text-sm font-medium text-slate-700">Venue name <span className="text-red-600">*</span></label>
-              <input id="venueName" name="venueName" type="text" required autoComplete="organization" className={inputClass} placeholder="Hotel, convention center, card shop…" value={venueName} onChange={async (event) => { const value = event.target.value; setVenueName(value); if (value.trim().length < 2) return setVenueSuggestions([]); const response = await fetch(`/api/venues/suggestions?q=${encodeURIComponent(value)}&state=${encodeURIComponent(state)}`); if (response.ok) setVenueSuggestions((await response.json()).venues ?? []); }} />
+              <input id="venueName" name="venueName" type="text" required autoComplete="organization" className={inputClass} placeholder="Hotel, convention center, card shop…" value={venueName} onChange={(event) => setVenueName(event.target.value)} />
               {venueSuggestions.length > 0 && <div className="mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">{venueSuggestions.map((venue) => <button key={venue.id} type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-brand-50" onClick={() => { setVenueName(venue.name); setVenueAddress(venue.address1); setCity(venue.city); setState(venue.state); setVenueSuggestions([]); }}><span className="font-semibold text-slate-800">{venue.name}</span><span className="block text-xs text-slate-500">{venue.address1} · {venue.city}, {venue.state}</span></button>)}</div>}
             </div>
             <div>

@@ -1,3 +1,5 @@
+const { isSiteIndexable } = require("./site-indexing");
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   distDir: process.env.NEXT_DIST_DIR?.trim() || ".next",
@@ -30,12 +32,11 @@ const nextConfig = {
     ];
   },
   async headers() {
-    const staging = process.env.CSN_STAGING === "1";
     return [
       {
         source: "/:path*",
         headers: [
-          ...(staging ? [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] : []),
+          ...(!isSiteIndexable() ? [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }] : []),
           {
             key: "Permissions-Policy",
             value: "camera=(), microphone=(), browsing-topics=()",
@@ -68,7 +69,10 @@ const nextConfig = {
         "/api/floorplanner/:path*",
       ].map((source) => ({
         source,
-        headers: [{ key: "Cache-Control", value: "private, no-store, max-age=0" }],
+        headers: [
+          { key: "Cache-Control", value: "private, no-store, max-age=0" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+        ],
       })),
     ];
   },

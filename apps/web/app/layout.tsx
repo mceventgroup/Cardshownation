@@ -13,6 +13,9 @@ import { Header } from "@/components/layout/header";
 import "./globals.css";
 import { CookieConsent } from "@/components/privacy/cookie-consent";
 import { isPrivateBrowserRoute } from "@/lib/private-routes";
+import { publicPageMetadata } from "@/lib/public-metadata";
+import { SITE_URL } from "@/lib/site-url";
+import { isSiteIndexable } from "@/site-indexing";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -28,7 +31,7 @@ const GOOGLE_TAG_ID = GA_MEASUREMENT_ID || GOOGLE_ADS_ID;
 const META_PIXEL_ID =
   process.env.NEXT_PUBLIC_META_PIXEL_ID?.trim() || "1680224933357763";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: {
     default: "Card Show Nation | Card Show Directory",
     template: "%s | Card Show Nation",
@@ -36,30 +39,30 @@ export const metadata: Metadata = {
   description:
     "The national card show directory. Find upcoming sports card, Pokemon, and TCG shows by state, city, and date.",
   icons: {
-    icon: "/csn-brand-mark.png",
-    apple: "/csn-brand-mark.png",
+    icon: [
+      { url: "/favicon.ico", sizes: "32x32", type: "image/x-icon" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
   },
-  metadataBase: new URL(
-    process.env.NEXT_PUBLIC_APP_URL ?? "https://cardshownation.com"
-  ),
+  metadataBase: new URL(SITE_URL),
+  robots: isSiteIndexable() ? undefined : { index: false, follow: false },
   openGraph: {
     siteName: "Card Show Nation",
     type: "website",
     title: "Card Show Nation | Card Show Directory",
     description: "Find upcoming sports card, Pokemon, and TCG shows by state, city, and date.",
     locale: "en_US",
-    images: [{ url: "/cardshow_hero.webp", alt: "Collectors browsing a card show" }],
   },
   twitter: {
     card: "summary_large_image",
     title: "Card Show Nation | Card Show Directory",
     description: "Find upcoming sports card, Pokemon, and TCG shows by state, city, and date.",
-    images: ["/cardshow_hero.webp"],
   },
   verification: process.env.GOOGLE_SITE_VERIFICATION?.trim()
     ? { google: process.env.GOOGLE_SITE_VERIFICATION.trim() }
     : undefined,
-};
+});
 
 export default async function RootLayout({
   children,

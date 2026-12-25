@@ -23,7 +23,7 @@ export async function Header() {
             )}
           </Link>
 
-          <div className="shrink-0 sm:hidden">
+          <div className="shrink-0 lg:hidden">
             <MobileMenu>
               <nav aria-label="Main navigation" className="space-y-1">
                 <Link href="/" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100">
@@ -64,7 +64,7 @@ export async function Header() {
             </MobileMenu>
           </div>
 
-          <nav className="hidden items-center justify-end gap-2 sm:flex lg:gap-3">
+          <nav aria-label="Main navigation" className="hidden items-center justify-end gap-2 lg:flex lg:gap-3">
             <Link
               href="/card-shows"
               className="inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950"

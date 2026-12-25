@@ -1,3 +1,4 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -36,7 +37,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const description = `Find upcoming sports card, Pokemon, and TCG shows in ${cityName}, ${stateRecord.name}. Browse dates, venues, and admission details on Card Show Nation.`;
   const path = `/card-shows/${stateRecord.slug}/${city}`;
 
-  return {
+  return publicPageMetadata({
     title,
     description,
     alternates: { canonical: path },
@@ -44,7 +45,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       ? undefined
       : { index: false, follow: true },
     openGraph: { title, description, url: absoluteSiteUrl(path) },
-  };
+  });
 }
 
 export default async function CityPage({ params }: Props) {

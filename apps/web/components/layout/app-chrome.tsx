@@ -5,6 +5,8 @@ import { CompactLegalFooter } from "@/components/layout/compact-legal-footer";
 
 function isWorkspacePath(pathname: string) {
   return (
+    pathname === "/admin" ||
+    pathname.startsWith("/admin/") ||
     pathname.startsWith("/moderator") ||
     pathname === "/floorplanner/workspace" ||
     pathname === "/floorplanner/test-workspace" ||

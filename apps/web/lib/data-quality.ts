@@ -7,6 +7,7 @@ import { isFixtureMode } from "@/lib/data-mode";
 import { fetchPublicUrl } from "@/lib/safe-remote-fetch";
 import { informationScore, showMatchScore, type DedupeRecord } from "@/lib/show-dedupe";
 import { normalizeExternalUrl } from "@/lib/url";
+import { getEventAdmissionPrice } from "@/lib/event-admission";
 
 const MAX_SCANNED_SHOWS = 5_000;
 const MAX_LINKS_PER_SCAN = 300;
@@ -178,8 +179,10 @@ export function inspectShowQuality(show: QualityShowRecord, now = new Date()) {
   if (!show.description) missing.push("Description");
   if (!show.categories.length) missing.push("Categories");
   if (!show.organizerId) missing.push("Promoter");
+  if (!show.flyerImageUrl) missing.push("Event flyer (site fallback is used)");
   if (!show.websiteUrl && !show.facebookUrl && !show.ticketUrl) missing.push("Event link");
   if (!show.isFree && !show.admissionPrice) missing.push("Admission details");
+  else if (getEventAdmissionPrice(show.isFree, show.admissionPrice) === undefined) missing.push("Known USD admission price for event offers");
   if (show.endDate < show.startDate) conflicts.push("End date is before start date");
   if (show.venue && (show.venue.city.toLowerCase() !== show.city.toLowerCase() || show.venue.state.toUpperCase() !== show.state.toUpperCase())) conflicts.push("Venue location conflicts with show location");
 

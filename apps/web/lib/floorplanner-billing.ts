@@ -1,4 +1,5 @@
 import "server-only";
+import { isVerifiedFloorplannerCheckout } from "@/lib/billing-verification";
 import type Stripe from "stripe";
 import { db } from "@/lib/db";
 import { isFloorplannerSubscriptionActive } from "@/lib/floorplanner-access";
@@ -116,6 +117,8 @@ export async function syncFloorplannerCheckoutSession(
   if (expectedUserId && checkoutUserId !== expectedUserId) {
     throw new Error("This checkout session belongs to a different account.");
   }
+
+  if (!isVerifiedFloorplannerCheckout(checkoutSession)) return null;
 
   const subscription = checkoutSession.subscription;
   if (!subscription || typeof subscription === "string") {

@@ -1,3 +1,4 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -14,6 +15,7 @@ import { US_STATES, getStateByCode } from "@/lib/states";
 import { StateDirectory } from "@/components/shows/state-directory";
 import { serializeJsonLd } from "@/lib/safe-json-ld";
 import { absoluteSiteUrl } from "@/lib/site-url";
+import { directoryInteger } from "@/lib/directory-pagination";
 
 export const revalidate = 3600;
 export const dynamic = "force-dynamic";
@@ -45,13 +47,13 @@ export async function generateMetadata({
   const description =
     "Search the free Card Show Nation database for upcoming sports card, Pokemon, and TCG shows by state, city, venue, promoter, and date.";
 
-  return {
+  return publicPageMetadata({
     title,
     description,
     alternates: { canonical: "/card-shows" },
     robots: hasSearchVariant ? { index: false, follow: true } : undefined,
     openGraph: { title, description, url: absoluteSiteUrl("/card-shows") },
-  };
+  }, "/card-shows");
 }
 
 function buildQuery(
@@ -82,7 +84,7 @@ export default async function CardShowsPage({
   const isNearMe = sp.nearby === "1";
   const radiusMiles = normalizeNearbyRadius(sp.radius ?? String(DEFAULT_NEARBY_RADIUS));
 
-  const page = Math.max(1, Number.parseInt(sp.page ?? "1", 10) || 1);
+  const page = directoryInteger(sp.page, 1, 10_000) ?? 1;
   const limit = 18;
   const offset = (page - 1) * limit;
 

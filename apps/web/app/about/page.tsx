@@ -1,8 +1,9 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CheckCircle2, SearchCheck, ShieldCheck, Users } from "lucide-react";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "About & Editorial Policy",
   description:
     "Learn who operates Card Show Nation, where show information comes from, how listings are reviewed, and how to request a correction.",
@@ -13,7 +14,7 @@ export const metadata: Metadata = {
       "How Card Show Nation sources, reviews, updates, and corrects card-show listings.",
     url: "/about",
   },
-};
+}, "/about");
 
 const principles = [
   {

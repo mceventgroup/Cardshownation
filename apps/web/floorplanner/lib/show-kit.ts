@@ -127,7 +127,6 @@ export function buildTableFlyers(data: DocumentSlice): ExportDocument[] {
       block(data.settings.eventDate || 'Welcome to the show', 50, 130, 750, 45, 24, '#475569') +
       text(vendor.tables.length === 1 ? 'THIS TABLE BELONGS TO' : 'THESE TABLES BELONG TO', 50, 220, 20, '#64748b', 700) +
       block(vendor.displayName, 50, 245, 750, 140, 46, '#0f172a', 700) +
-      `<rect x="50" y="410" width="750" height="260" rx="20" fill="#f1f5f9"/>` +
       text(vendor.tables.length === 1 ? 'TABLE' : 'TABLES', 85, 460, 24, '#475569', 700) +
       block(labels.join(', '), 85, 480, 680, 165, 72, '#0f172a', 700) +
       block(rooms, 50, 690, 750, 90, 28) +

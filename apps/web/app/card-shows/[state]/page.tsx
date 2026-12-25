@@ -1,3 +1,4 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { cache } from "react";
@@ -41,7 +42,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const { total } = await getStateDirectory(stateRecord.code, page);
   const { title, description, path } = getStateSeo(stateRecord, page);
 
-  return {
+  return publicPageMetadata({
     title,
     description,
     alternates: { canonical: path },
@@ -51,7 +52,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
       description,
       url: absoluteSiteUrl(path),
     },
-  };
+  });
 }
 
 export default async function StatePage({ params, searchParams }: Props) {

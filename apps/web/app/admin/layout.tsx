@@ -41,7 +41,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       launchHref="/admin/floorplanner"
       launchLabel="Launch Floorplanner"
       mobileHeader={
-        <header className="border-b border-slate-200 bg-white md:hidden">
+        <header className="sticky top-0 z-40 border-b border-slate-200 bg-white md:hidden">
           <div className="flex items-center justify-between gap-3 px-4 py-3">
             <div className="min-w-0">
               <Link href="/admin" className="text-sm font-bold text-slate-900">CSN Admin</Link>
