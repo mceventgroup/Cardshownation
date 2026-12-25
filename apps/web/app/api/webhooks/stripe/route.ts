@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import type Stripe from "stripe";
+import type { Prisma } from "@csn/db";
 import {
   syncFloorplannerCheckoutSession,
   syncFloorplannerSubscription,
 } from "@/lib/floorplanner-billing";
-import { db } from "@/lib/db";
+import { processBillingWebhook } from "@/lib/billing-webhook";
 import { getStripe, getStripeWebhookSecret } from "@/lib/stripe";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-async function processStripeEvent(event: Stripe.Event) {
+async function processStripeEvent(event: Stripe.Event, tx: Prisma.TransactionClient) {
   let userId: string | null = null;
 
   if (event.type === "checkout.session.completed") {
@@ -18,6 +19,7 @@ async function processStripeEvent(event: Stripe.Event) {
     const record = await syncFloorplannerCheckoutSession(
       checkoutSession.id,
       checkoutSession.client_reference_id ?? undefined,
+      tx,
     );
     userId = record?.userId ?? null;
   }
@@ -27,7 +29,7 @@ async function processStripeEvent(event: Stripe.Event) {
     event.type === "customer.subscription.updated" ||
     event.type === "customer.subscription.deleted"
   ) {
-    const record = await syncFloorplannerSubscription(event.data.object);
+    const record = await syncFloorplannerSubscription(event.data.object, undefined, tx);
     userId = record?.userId ?? null;
   }
 
@@ -40,18 +42,12 @@ async function processStripeEvent(event: Stripe.Event) {
 
     if (subscriptionId) {
       const subscription = await getStripe().subscriptions.retrieve(subscriptionId);
-      const record = await syncFloorplannerSubscription(subscription);
+      const record = await syncFloorplannerSubscription(subscription, undefined, tx);
       userId = record?.userId ?? null;
     }
   }
 
-  await db.billingWebhookEvent.create({
-    data: {
-      id: event.id,
-      type: event.type,
-      userId,
-    },
-  });
+  return userId;
 }
 
 export async function POST(request: NextRequest) {
@@ -72,24 +68,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid Stripe webhook." }, { status: 400 });
   }
 
-  const existing = await db.billingWebhookEvent.findUnique({
-    where: { id: event.id },
-    select: { id: true },
-  });
-  if (existing) {
-    return NextResponse.json({ received: true, duplicate: true });
-  }
-
   try {
-    await processStripeEvent(event);
+    const result = await processBillingWebhook(event, (tx) => processStripeEvent(event, tx));
+    return NextResponse.json(result);
   } catch (error) {
     console.error("[stripe webhook] processing failed", {
       eventId: event.id,
       eventType: event.type,
-      error,
+      code: error && typeof error === "object" && "code" in error ? String(error.code) : "unknown",
     });
     return NextResponse.json({ error: "Webhook processing failed." }, { status: 500 });
   }
-
-  return NextResponse.json({ received: true });
 }

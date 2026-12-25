@@ -1,4 +1,5 @@
 import { neon } from '@neondatabase/serverless'
+import { db } from '@/lib/db'
 import type { DocumentSlice } from '@floorplanner/lib/persistence'
 import { validateDocumentSlice } from '@floorplanner/lib/document-schema'
 import { assertDocumentLimits } from '@floorplanner/lib/document-limits'
@@ -49,8 +50,18 @@ function getDatabaseUrl(): string {
   return value
 }
 
-function getSql() {
-  return neon(getDatabaseUrl())
+type SqlQuery = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<any[]>
+type SqlClient = SqlQuery & { transaction: (callback: (sql: SqlQuery) => Promise<any[]>[]) => Promise<any[][]> }
+
+function getSql(): SqlClient {
+  if (process.env.DATABASE_TRANSPORT === 'postgres') {
+    const query = (strings: TemplateStringsArray, ...values: unknown[]) => db.$queryRaw<any[]>(strings, ...values)
+    return Object.assign(query, {
+      transaction: (callback: (sql: SqlQuery) => Promise<any[]>[]) => db.$transaction(async tx =>
+        Promise.all(callback((strings, ...values) => tx.$queryRaw<any[]>(strings, ...values)))),
+    })
+  }
+  return neon(getDatabaseUrl()) as unknown as SqlClient
 }
 
 export function isCloudSaveConfigured(): boolean {
@@ -151,7 +162,7 @@ export async function upsertCloudLayout(input: {
     const maxLayouts = input.owner.maxCloudProjects
     const lockKey = `floorplanner-owner:${input.owner.userId}:${input.owner.role}`
     const [, inserted] = await sql.transaction(tx => [
-      tx`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`,
+      tx`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text`,
       tx`
         insert into floorplanner_cloud_layouts (
           id,

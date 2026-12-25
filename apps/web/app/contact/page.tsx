@@ -1,10 +1,11 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import { LegalContact, LegalList, LegalPage, LegalSection } from "@/components/legal/legal-page";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Contact & Support",
   description: "Contact Card Show Nation for account, billing, privacy, accessibility, content, or security help.",
-};
+}, "/contact");
 
 const sections = [
   { id: "support", label: "General support" },

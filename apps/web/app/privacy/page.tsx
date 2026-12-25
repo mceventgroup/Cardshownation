@@ -1,11 +1,12 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalContact, LegalList, LegalPage, LegalSection } from "@/components/legal/legal-page";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Privacy Policy",
   description: "How Card Show Nation collects, uses, shares, and protects personal information.",
-};
+}, "/privacy");
 
 const sections = [
   { id: "scope", label: "Scope" }, { id: "information", label: "Information we collect" },

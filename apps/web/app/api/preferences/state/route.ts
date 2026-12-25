@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getUserSession } from "@/lib/user-auth";
+import { readJsonBodyLimited, RequestTooLargeError } from "@/lib/request-json";
 import {
   normalizePreferredState,
   PREFERRED_STATE_COOKIE_NAME,
@@ -18,8 +19,9 @@ export async function POST(request: NextRequest) {
 
   let body: unknown;
   try {
-    body = await request.json();
-  } catch {
+    body = await readJsonBodyLimited(request, 1024);
+  } catch (error) {
+    if (error instanceof RequestTooLargeError) return NextResponse.json({ error: "Request is too large." }, { status: 413 });
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
 

@@ -1,5 +1,7 @@
 import "server-only";
 import type Stripe from "stripe";
+import type { Prisma } from "@csn/db";
+import { isVerifiedFloorplannerCheckout } from "@/lib/billing-verification";
 import { db } from "@/lib/db";
 import { isFloorplannerSubscriptionActive } from "@/lib/floorplanner-access";
 import {
@@ -41,10 +43,20 @@ function getSubscriptionPriceId(subscription: Stripe.Subscription) {
 }
 
 export async function syncFloorplannerSubscription(
-  subscription: Stripe.Subscription,
+  subscriptionEvent: Stripe.Subscription,
   fallbackUserId?: string | null,
+  store: Prisma.TransactionClient = db,
 ) {
-  const existing = await db.floorplannerSubscription.findUnique({
+  if (store === db) {
+    return db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"stripe-floorplanner-billing"}, 0))::text`;
+      return syncFloorplannerSubscription(subscriptionEvent, fallbackUserId, tx);
+    }, { timeout: 30_000 });
+  }
+  // Webhooks may be delayed or arrive out of order. Reconcile Stripe's current
+  // record instead of restoring access from an old active event snapshot.
+  const subscription = await getStripe().subscriptions.retrieve(subscriptionEvent.id);
+  const existing = await store.floorplannerSubscription.findUnique({
     where: { stripeSubscriptionId: subscription.id },
     select: { userId: true },
   });
@@ -70,7 +82,7 @@ export async function syncFloorplannerSubscription(
     return null;
   }
 
-  const user = await db.user.findUnique({
+  const user = await store.user.findUnique({
     where: { id: userId },
     select: { id: true },
   });
@@ -78,7 +90,7 @@ export async function syncFloorplannerSubscription(
     return null;
   }
 
-  return db.floorplannerSubscription.upsert({
+  return store.floorplannerSubscription.upsert({
     where: { userId },
     create: {
       userId,
@@ -103,6 +115,7 @@ export async function syncFloorplannerSubscription(
 export async function syncFloorplannerCheckoutSession(
   checkoutSessionId: string,
   expectedUserId?: string,
+  store: Prisma.TransactionClient = db,
 ) {
   const stripe = getStripe();
   const checkoutSession = await stripe.checkout.sessions.retrieve(checkoutSessionId, {
@@ -117,12 +130,14 @@ export async function syncFloorplannerCheckoutSession(
     throw new Error("This checkout session belongs to a different account.");
   }
 
+  if (!isVerifiedFloorplannerCheckout(checkoutSession)) return null;
+
   const subscription = checkoutSession.subscription;
   if (!subscription || typeof subscription === "string") {
     return null;
   }
 
-  return syncFloorplannerSubscription(subscription, checkoutUserId);
+  return syncFloorplannerSubscription(subscription, checkoutUserId, store);
 }
 
 export async function validateConfiguredFloorplannerPrice(

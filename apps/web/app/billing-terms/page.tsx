@@ -1,3 +1,4 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
@@ -6,7 +7,7 @@ import {
 } from "@/lib/stripe";
 import { LegalContact, LegalPage, LegalSection } from "@/components/legal/legal-page";
 
-export const metadata: Metadata = { title: "Billing Terms", description: "Floor Planner subscription, renewal, cancellation, and refund terms." };
+export const metadata: Metadata = publicPageMetadata({ title: "Billing Terms", description: "Floor Planner subscription, renewal, cancellation, and refund terms." }, "/billing-terms");
 
 const sections = [
   { id: "plan", label: "Plan and authorization" }, { id: "renewal", label: "Automatic renewal" },

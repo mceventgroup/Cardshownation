@@ -98,7 +98,7 @@ test("floor planner project and vendor workflows stay understandable", async ({ 
   await expect(projects.getByText("Device copies stay in this browser. Cloud autosave keeps account shows available on your other devices.")).toBeVisible();
   await projects.getByRole("button", { name: "Close saved shows" }).click();
 
-  await page.getByRole("button", { name: "Vendors" }).click();
+  await page.getByRole("button", { name: "Vendors", exact: true }).click();
   await page.getByRole("textbox", { name: "Vendor name" }).fill("River City Cards");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByText("River City Cards", { exact: true }).click();

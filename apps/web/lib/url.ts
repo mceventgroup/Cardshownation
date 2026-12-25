@@ -18,7 +18,7 @@ export function normalizeExternalUrl(value: string | null | undefined) {
 
   try {
     const url = new URL(candidate);
-    if (!ALLOWED_EXTERNAL_PROTOCOLS.has(url.protocol)) {
+    if (!ALLOWED_EXTERNAL_PROTOCOLS.has(url.protocol) || url.username || url.password) {
       return null;
     }
 
@@ -34,7 +34,7 @@ export function sanitizeLocalRedirectTarget(value: unknown, fallback = "/admin")
   }
 
   const trimmed = value.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || /[\\\u0000-\u0020\u007f]/.test(trimmed)) {
     return fallback;
   }
 

@@ -13,6 +13,8 @@
     "test:web": "node scripts/run-web-tests.mjs",
     "test:e2e": "playwright test",
     "test:e2e:public": "playwright test e2e/public-discovery.spec.ts e2e/privacy-consent.spec.ts",
+    "test:e2e:fixture": "playwright test --grep-invert \"isolated database beta authentication\"",
+    "test:e2e:accounts": "playwright test --config playwright.accounts.config.ts",
     "secrets:scan": "powershell -ExecutionPolicy Bypass -File ./scripts/scan-secrets.ps1",
     "verify:tcdb-links": "tsx scripts/verify-tcdb-links.ts",
     "verify:import-sources": "tsx --tsconfig apps/web/tsconfig.json scripts/verify-import-sources.ts",
@@ -47,13 +49,13 @@
     "@types/react-dom": "19.2.2",
     "next": {
       "postcss": "8.5.24",
-      "sharp": "0.35.3"
+      "sharp": "0.35.5"
     },
     "konva": "8.4.3",
     "react-reconciler": "0.33.0",
     "postcss": "8.5.24",
-    "sharp": "0.35.3",
-    "undici": "6.28.0",
+    "sharp": "0.35.5",
+    "undici": "6.28.1",
     "uuid": "14.0.0"
   },
   "packageManager": "npm@10.8.0",

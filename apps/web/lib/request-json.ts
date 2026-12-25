@@ -1,9 +1,17 @@
 export class RequestTooLargeError extends Error {}
 
+function parseObject<T>(json: string): T {
+  const value: unknown = JSON.parse(json);
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new SyntaxError("Request body must be a JSON object.");
+  }
+  return value as T;
+}
+
 export async function readJsonBodyLimited<T>(request: Request, maxBytes: number): Promise<T> {
   const declared = Number(request.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) throw new RequestTooLargeError("Request body is too large.");
-  if (!request.body) return JSON.parse(await request.text()) as T;
+  if (!request.body) return parseObject<T>(await request.text());
 
   const reader = request.body.getReader();
   const decoder = new TextDecoder();
@@ -19,5 +27,5 @@ export async function readJsonBodyLimited<T>(request: Request, maxBytes: number)
     }
     json += decoder.decode(value, { stream: true });
   }
-  return JSON.parse(json + decoder.decode()) as T;
+  return parseObject<T>(json + decoder.decode());
 }

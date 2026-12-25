@@ -1,3 +1,4 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -18,7 +19,7 @@ import { AdSlot } from "@/components/ads/ad-slot";
 import { getEventAdmissionPrice } from "@/lib/event-admission";
 import { normalizeFlyerUrlForRender } from "@/lib/flyers";
 import { getStateByCode } from "@/lib/states";
-import { ensureManagedShowFlyerImage, getShowBySlug } from "@/lib/shows";
+import { getShowBySlug } from "@/lib/shows";
 import { normalizeExternalUrl } from "@/lib/url";
 import { formatShowDate, slugify, stateCodeToSlug } from "@/lib/utils";
 import { serializeJsonLd } from "@/lib/safe-json-ld";
@@ -39,7 +40,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const show = await getShowBySlug(slug);
 
-  if (!show) return {};
+  if (!show || show.status !== "APPROVED") notFound();
 
   const stateName = getStateByCode(show.state)?.name ?? show.state;
   const canonicalPath = `/shows/${show.slug}`;
@@ -53,7 +54,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       : absoluteSiteUrl(flyerImage)
     : undefined;
 
-  return {
+  return publicPageMetadata({
     title: show.title,
     description,
     alternates: { canonical: canonicalPath },
@@ -63,7 +64,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       url: absoluteSiteUrl(canonicalPath),
       images: socialImage ? [{ url: socialImage, alt: `${show.title} flyer` }] : undefined,
     },
-  };
+  });
 }
 
 function formatExternalHost(value: string) {
@@ -117,12 +118,9 @@ export default async function ShowDetailPage({ params, searchParams }: Props) {
   const organizerWebsiteUrl = normalizeExternalUrl(show.organizer?.websiteUrl);
   const organizerFacebookUrl = normalizeExternalUrl(show.organizer?.facebookUrl);
   const organizerInstagramUrl = normalizeExternalUrl(show.organizer?.instagramUrl);
-  const managedFlyerImageUrl = await ensureManagedShowFlyerImage(
-    show.id,
-    show.title,
-    show.flyerImageUrl
-  );
-  const flyerImageUrl = normalizeFlyerUrlForRender(managedFlyerImageUrl);
+  // Public reads must not fetch, normalize or write remote images. Upload and
+  // moderation paths already handle managed flyer storage.
+  const flyerImageUrl = normalizeFlyerUrlForRender(show.flyerImageUrl);
   const structuredFlyerImageUrl = flyerImageUrl
     ? flyerImageUrl.startsWith("http")
       ? flyerImageUrl
@@ -199,8 +197,8 @@ export default async function ShowDetailPage({ params, searchParams }: Props) {
     "@context": "https://schema.org",
     "@type": "Event",
     name: show.title,
-    startDate: show.startDate.toISOString(),
-    endDate: show.endDate.toISOString(),
+    startDate: show.startDate.toISOString().slice(0, 10),
+    endDate: show.endDate.toISOString().slice(0, 10),
     eventStatus: "https://schema.org/EventScheduled",
     eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
     description: show.description ?? undefined,
@@ -213,7 +211,6 @@ export default async function ShowDetailPage({ params, searchParams }: Props) {
           "@type": "Offer",
           price: structuredPrice,
           priceCurrency: "USD",
-          availability: "https://schema.org/InStock",
           url: ticketUrl ?? canonicalUrl,
         }
       : undefined,

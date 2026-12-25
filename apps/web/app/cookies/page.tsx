@@ -1,8 +1,9 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalList, LegalPage, LegalSection } from "@/components/legal/legal-page";
 
-export const metadata: Metadata = { title: "Cookie Policy", description: "How Card Show Nation uses essential and optional cookies and similar technologies." };
+export const metadata: Metadata = publicPageMetadata({ title: "Cookie Policy", description: "How Card Show Nation uses essential and optional cookies and similar technologies." }, "/cookies");
 
 const sections = [
   { id: "about", label: "About cookies" }, { id: "essential", label: "Essential technologies" },

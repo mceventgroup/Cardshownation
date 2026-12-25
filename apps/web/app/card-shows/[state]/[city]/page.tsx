@@ -1,9 +1,10 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowRight, CalendarDays, MapPin, Megaphone } from "lucide-react";
 import { ShowListItem } from "@/components/shows/show-list-item";
-import { getShowsByCity, getCitiesWithShows } from "@/lib/shows";
+import { getPublicShowsByCity as getShowsByCity, getPublicCitiesWithShows as getCitiesWithShows } from "@/lib/public-directory";
 import { getStateBySlug } from "@/lib/states";
 import { slugify } from "@/lib/utils";
 import { serializeJsonLd } from "@/lib/safe-json-ld";
@@ -36,7 +37,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const description = `Find upcoming sports card, Pokemon, and TCG shows in ${cityName}, ${stateRecord.name}. Browse dates, venues, and admission details on Card Show Nation.`;
   const path = `/card-shows/${stateRecord.slug}/${city}`;
 
-  return {
+  return publicPageMetadata({
     title,
     description,
     alternates: { canonical: path },
@@ -44,7 +45,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       ? undefined
       : { index: false, follow: true },
     openGraph: { title, description, url: absoluteSiteUrl(path) },
-  };
+  });
 }
 
 export default async function CityPage({ params }: Props) {

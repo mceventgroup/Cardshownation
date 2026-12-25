@@ -1,11 +1,12 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalContact, LegalList, LegalPage, LegalSection } from "@/components/legal/legal-page";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Terms of Use",
   description: "Rules for using Card Show Nation, submitting listings, and using promoter and Floor Planner tools.",
-};
+}, "/terms");
 
 const sections = [
   { id: "agreement", label: "Agreement to these terms" }, { id: "accounts", label: "Eligibility and accounts" },

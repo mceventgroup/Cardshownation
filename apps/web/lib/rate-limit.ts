@@ -70,10 +70,12 @@ export async function consumeRateLimit(scope: string, key: string, options: Rate
     return consumeMemoryRateLimit(scope, key, options);
   }
 
-  const now = new Date();
-
   try {
     return await db.$transaction(async (tx) => {
+      // Lock absent buckets too: concurrent first requests must not race the
+      // unique insert or lose increments under READ COMMITTED isolation.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([scope, key])}, 0))::text`;
+      const now = new Date();
       const existing = await tx.rateLimitBucket.findUnique({
         where: {
           scope_key: {
@@ -134,12 +136,12 @@ export async function consumeRateLimit(scope: string, key: string, options: Rate
       };
     });
   } catch (error) {
-    console.error("[rate-limit] database rate limit unavailable, falling back to memory store", {
+    console.error("[rate-limit] database rate limit unavailable", {
       scope,
-      key,
-      error,
+      code: error && typeof error === "object" && "code" in error ? String(error.code) : "unknown",
     });
-    return consumeMemoryRateLimit(scope, key, options);
+    // A per-instance fallback would let attackers bypass a distributed limit.
+    return { allowed: false, retryAfterMs: 60_000 };
   }
 }
 
@@ -159,8 +161,7 @@ export async function resetRateLimit(scope: string, key: string) {
   } catch (error) {
     console.error("[rate-limit] failed to reset database rate limit bucket", {
       scope,
-      key,
-      error,
+      code: error && typeof error === "object" && "code" in error ? String(error.code) : "unknown",
     });
     getMemoryStore().delete(getBucketKey(scope, key));
   }

@@ -1,11 +1,12 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Accessibility, Cookie, CreditCard, FileText, LockKeyhole, Mail } from "lucide-react";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Legal Center",
   description: "Card Show Nation policies, terms, billing information, and accessibility commitment.",
-};
+}, "/legal");
 
 const documents = [
   { href: "/privacy", title: "Privacy Policy", description: "What information we handle, why we use it, and your choices.", icon: LockKeyhole },

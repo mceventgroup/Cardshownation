@@ -1,3 +1,4 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -28,7 +29,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Floor Planner",
   description:
     "Build one professional card-show floor plan with cloud saves, vendor assignments, and exports.",
@@ -39,7 +40,7 @@ export const metadata: Metadata = {
       "Build a professional card-show floor plan with cloud saves, vendor assignments, and exports.",
     url: "/floorplanner",
   },
-};
+}, "/floorplanner");
 
 export default async function FloorplannerPage({
   searchParams,
@@ -113,13 +114,13 @@ export default async function FloorplannerPage({
 
             {sp.checkout === "cancelled" && (
               <p className="mt-6 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
-                Checkout was cancelled. Nothing was charged.
+                Checkout was cancelled. You can check any existing charges in Stripe billing.
               </p>
             )}
             {sp.checkout === "success" && (
               <p className="mt-6 rounded-2xl border border-cyan-400/30 bg-cyan-400/10 px-4 py-3 text-sm text-cyan-100">
-                Payment was received. Stripe is finishing your subscription setup; refresh
-                this page in a moment if the workspace does not open automatically.
+                We haven’t confirmed an active subscription yet. Sign in to the account
+                used at checkout and try again, or check your subscription in Stripe billing.
               </p>
             )}
             {sp.billing === "unavailable" && (

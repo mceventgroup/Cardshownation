@@ -4,12 +4,16 @@ import { getStateByCode } from "@/lib/states";
 import { slugify } from "@/lib/utils";
 import { isFixtureMode } from "@/lib/data-mode";
 import { MIN_INDEXABLE_CITY_SHOWS } from "@/lib/city-seo";
+import { SITE_URL } from "@/lib/site-url";
+import { isSiteIndexable } from "@/site-indexing";
+import { upcomingShowWhere } from "@/lib/show-calendar";
 
-const BASE_URL = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ?? "https://cardshownation.com";
+const BASE_URL = SITE_URL;
 
 export const revalidate = 3600;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  if (!isSiteIndexable()) return [];
   const staticPages: MetadataRoute.Sitemap = [
     { url: BASE_URL, priority: 1.0, changeFrequency: "daily" },
     { url: `${BASE_URL}/card-shows`, priority: 0.9, changeFrequency: "daily" },
@@ -29,14 +33,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   if (isFixtureMode()) return staticPages;
 
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const where = upcomingShowWhere();
 
     const shows = await db.show.findMany({
-      where: {
-        status: "APPROVED",
-        endDate: { gte: today },
-      },
+      where,
       select: { slug: true, updatedAt: true },
     });
 
@@ -49,7 +49,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     const stateResults = await db.show.groupBy({
       by: ["state"],
-      where: { status: "APPROVED", endDate: { gte: today } },
+      where,
       _count: { state: true },
       _max: { updatedAt: true },
     });
@@ -69,7 +69,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     const cityResults = await db.show.groupBy({
       by: ["city", "state"],
-      where: { status: "APPROVED", endDate: { gte: today } },
+      where,
       _count: { city: true },
       _max: { updatedAt: true },
     });

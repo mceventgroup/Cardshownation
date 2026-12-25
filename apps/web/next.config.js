@@ -1,7 +1,11 @@
+const { isSiteIndexable } = require("./site-indexing");
+const path = require("node:path");
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   distDir: process.env.NEXT_DIST_DIR?.trim() || ".next",
   output: "standalone",
+  outputFileTracingRoot: path.join(__dirname, "../.."),
   poweredByHeader: false,
   serverExternalPackages: [
     "@prisma/client",
@@ -37,6 +41,7 @@ const nextConfig = {
       {
         source: "/:path*",
         headers: [
+          ...(!isSiteIndexable() ? [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }] : []),
           {
             key: "Permissions-Policy",
             value: "camera=(), microphone=(), browsing-topics=()",
@@ -69,7 +74,10 @@ const nextConfig = {
         "/api/floorplanner/:path*",
       ].map((source) => ({
         source,
-        headers: [{ key: "Cache-Control", value: "private, no-store, max-age=0" }],
+        headers: [
+          { key: "Cache-Control", value: "private, no-store, max-age=0" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+        ],
       })),
     ];
   },

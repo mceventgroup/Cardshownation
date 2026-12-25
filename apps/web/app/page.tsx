@@ -1,3 +1,4 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
@@ -10,7 +11,7 @@ import { ShowListItem } from "@/components/shows/show-list-item";
 import { getPublicPortalLink } from "@/lib/public-portal";
 import { isPurchasingEnabled } from "@/lib/purchasing";
 import { PREFERRED_STATE_COOKIE_NAME } from "@/lib/preferred-state";
-import { getHomepageDirectoryStats, getUpcomingShows } from "@/lib/shows";
+import { getPublicDirectoryStats as getHomepageDirectoryStats, getPublicUpcomingShows as getUpcomingShows } from "@/lib/public-directory";
 import { getHomeShowFeed } from "@/lib/home-show-feed";
 import { getStateByCode, US_STATES } from "@/lib/states";
 import { getUserSession } from "@/lib/user-auth";
@@ -20,8 +21,8 @@ import { absoluteSiteUrl } from "@/lib/site-url";
 export const revalidate = 0;
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "Card Show Nation | Find Upcoming Card Shows",
+export const metadata: Metadata = publicPageMetadata({
+  title: { absolute: "Card Show Nation | Find Upcoming Card Shows" },
   description:
     "The national card show directory. Find upcoming sports card, Pokemon, and TCG shows by state, city, and date.",
   alternates: { canonical: "/" },
@@ -30,7 +31,7 @@ export const metadata: Metadata = {
     description: "Find upcoming sports card, Pokemon, and TCG shows by state, city, and date.",
     url: absoluteSiteUrl(),
   },
-};
+}, "/");
 
 const HOME_INLINE_AD_SLOT = process.env.NEXT_PUBLIC_AD_SLOT_HOME_INLINE?.trim() ?? "";
 
@@ -320,12 +321,12 @@ export default async function HomePage({ searchParams }: {
 
       {/* Promoter CTA */}
       <section className="container-wide pb-12">
-        <div className="rounded-[2rem] bg-slate-950 px-6 py-8 text-white flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="rounded-[2rem] bg-slate-950 px-6 py-8 text-white flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <p className="font-semibold text-white">Organizing a show?</p>
             <p className="mt-1 text-sm text-slate-400">Free to list. Goes live after a quick review.</p>
           </div>
-          <div className="flex flex-col gap-3 sm:flex-row">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
             <Link
               href="/submit-show"
               className="inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-3 text-sm font-semibold text-slate-950 transition-colors hover:bg-slate-100 shrink-0"

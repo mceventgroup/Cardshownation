@@ -1,3 +1,4 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -15,7 +16,7 @@ import { normalizeExternalUrl } from "@/lib/url";
 import { hashOpaqueToken } from "@/lib/token-hash";
 import { saveFlyerImage } from "@/lib/flyers";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Submit a Card Show",
   description:
     "Add a sports card, Pokemon, or TCG show to the Card Show Nation directory for free. No account required.",
@@ -25,7 +26,7 @@ export const metadata: Metadata = {
     description: "Help collectors find an upcoming card show. Add it to Card Show Nation for free—no account required.",
     url: "/submit-show",
   },
-};
+}, "/submit-show");
 
 const MAX_SUBMISSIONS_PER_HOUR = 5;
 const SUBMISSION_WINDOW_MS = 60 * 60 * 1000;

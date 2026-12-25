@@ -98,6 +98,14 @@ function Test-IsIgnoredFinding {
     return $true
   }
 
+  # Only this exact loopback credential belongs to the disposable CI service.
+  # Real URLs, other passwords and other files must still fail the scan.
+  if ($PatternName -eq 'Database URL with inline password' -and
+      $path -eq '.github/workflows/ci.yml' -and
+      $text -eq 'E2E_DATABASE_URL: postgresql://csn:disposable-ci-password@127.0.0.1:5432/csn_e2e') {
+    return $true
+  }
+
   if ($PatternName -eq 'Credential-like string assignment') {
     if ($path -like '*.test.ts' -and $text -match '(?i)test') {
       return $true

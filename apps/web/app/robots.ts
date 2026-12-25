@@ -1,8 +1,9 @@
 import type { MetadataRoute } from "next";
-
-const BASE_URL = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ?? "https://cardshownation.com";
+import { SITE_URL } from "@/lib/site-url";
+import { isSiteIndexable } from "@/site-indexing";
 
 export default function robots(): MetadataRoute.Robots {
+  if (!isSiteIndexable()) return { rules: { userAgent: "*", disallow: "/" } };
   return {
     rules: [
       {
@@ -14,11 +15,14 @@ export default function robots(): MetadataRoute.Robots {
           "/api/",
           "/floorplanner/billing",
           "/floorplanner/workspace",
+          "/floorplanner/test-workspace",
+          "/login",
+          "/submit-show/thank-you",
           "/moderator",
           "/promoter",
         ],
       },
     ],
-    sitemap: `${BASE_URL}/sitemap.xml`,
+    sitemap: `${SITE_URL}/sitemap.xml`,
   };
 }

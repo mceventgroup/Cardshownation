@@ -1,25 +1,33 @@
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import { normalizeExternalUrl } from "@/lib/url";
 
 const BLOCKED_HOSTS = new Set(["localhost", "metadata", "metadata.google.internal"]);
 
-function isPrivateIpv4(address: string) {
-  const [a, b] = address.split(".").map(Number);
-  return a === 0 || a === 10 || a === 127 || a >= 224 ||
-    (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
-    (a === 198 && (b === 18 || b === 19));
-}
+const nonPublicIpv4 = new BlockList();
+for (const [network, prefix] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10],
+  ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12],
+  ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.88.99.0", 24],
+  ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24],
+  ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
+] as const) nonPublicIpv4.addSubnet(network, prefix, "ipv4");
 
-function isPrivateAddress(address: string) {
-  const normalized = address.toLowerCase();
-  if (isIP(normalized) === 4) return isPrivateIpv4(normalized);
-  if (isIP(normalized) !== 6) return true;
-  return normalized === "::" || normalized === "::1" || normalized.startsWith("fc") ||
-    normalized.startsWith("fd") || normalized.startsWith("fe80:") ||
-    normalized.startsWith("::ffff:127.") || normalized.startsWith("::ffff:10.") ||
-    normalized.startsWith("::ffff:192.168.");
+const globalIpv6 = new BlockList();
+globalIpv6.addSubnet("2000::", 3, "ipv6");
+const nonPublicIpv6 = new BlockList();
+for (const [network, prefix] of [
+  ["2001::", 23], // Protocol assignments, including Teredo and benchmarking.
+  ["2001:db8::", 32], ["2002::", 16], ["3fff::", 20],
+] as const) nonPublicIpv6.addSubnet(network, prefix, "ipv6");
+
+export function isPrivateAddress(address: string) {
+  const family = isIP(address);
+  if (family === 4) return nonPublicIpv4.check(address, "ipv4");
+  if (family !== 6) return true;
+  // Numeric subnet comparisons cover compressed/expanded IPv6 and hex-encoded
+  // IPv4-mapped addresses. Only global unicast may be fetched.
+  return !globalIpv6.check(address, "ipv6") || nonPublicIpv6.check(address, "ipv6");
 }
 
 export async function assertPublicHttpUrl(value: string) {

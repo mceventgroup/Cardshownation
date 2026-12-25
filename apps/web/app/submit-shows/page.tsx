@@ -1,13 +1,14 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft, Check } from "lucide-react";
 import { PublicBulkUploadForm } from "./bulk-upload-form";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Submit Multiple Card Shows",
   description: "Upload a full card-show schedule to Card Show Nation from one simple spreadsheet. No account required.",
   alternates: { canonical: "/submit-shows" },
-};
+}, "/submit-shows");
 
 export default function SubmitMultipleShowsPage() {
   return (

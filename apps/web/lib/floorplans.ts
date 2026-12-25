@@ -178,7 +178,7 @@ export async function saveShowFloorplan(input: {
   return db.$transaction(async (tx) => {
     // Serialize creates for one show so concurrent requests cannot both pass
     // the quota check. The lock is released automatically with the transaction.
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`floorplanner-show:${input.showId}`}, 0))`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`floorplanner-show:${input.showId}`}, 0))::text`;
 
     const existingByName = await tx.showFloorplan.findFirst({
       where: { showId: input.showId, name: normalizedName },

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { startTransition, useActionState } from "react";
+import { startTransition, useActionState, useEffect, useRef } from "react";
 
 export type SubmitShowFormState = {
   code?: "blocked" | "duplicate" | "rate" | "validation";
@@ -23,6 +23,12 @@ export function SubmitShowForm({ action, initialState, children }: {
   children: ReactNode;
 }) {
   const [state, formAction, pending] = useActionState(action, initialState);
+  const submitted = useRef(false);
+  const alertRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    submitted.current = pending;
+    if (!pending && state.message) alertRef.current?.focus();
+  }, [pending, state]);
   return (
     <form
       action={formAction}
@@ -31,12 +37,14 @@ export function SubmitShowForm({ action, initialState, children }: {
       className="mt-8 space-y-6"
       onSubmit={(event) => {
         event.preventDefault();
+        if (pending || submitted.current) return;
+        submitted.current = true;
         const formData = new FormData(event.currentTarget);
         startTransition(() => formAction(formData));
       }}
     >
       {state.message && (
-        <div role="alert" aria-live="polite" className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-800">
+        <div ref={alertRef} tabIndex={-1} role="alert" aria-live="polite" className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-800">
           <p>{state.message}</p>
           {state.code === "duplicate" && <Link href="/card-shows" className="mt-1 inline-block font-semibold underline underline-offset-4">Search existing shows</Link>}
         </div>

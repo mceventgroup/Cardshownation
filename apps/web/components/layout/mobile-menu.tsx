@@ -62,7 +62,7 @@ export function MobileMenu({
         <X className="hidden h-4 w-4 group-open:block" aria-hidden="true" />
         {label}
       </summary>
-      <div onClick={handleMenuClick} className="absolute right-0 top-full z-50 mt-2 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-xl">
+      <div onClick={handleMenuClick} className="absolute right-0 top-full z-50 mt-2 max-h-[calc(100dvh-6rem)] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-2 shadow-xl">
         {children}
       </div>
     </details>

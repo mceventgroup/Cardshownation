@@ -8,7 +8,9 @@ node_modules/
 .next
 .next/
 .next-e2e/
+.next-accounts-e2e/
 .next-verify/
+.next-audit/
 out
 dist
 dist/
@@ -42,6 +44,8 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 apps/web/*.log
+tmp-audit-*.log
+tmp-audit-*.json
 
 # OS
 .DS_Store

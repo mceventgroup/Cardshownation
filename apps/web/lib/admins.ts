@@ -35,18 +35,20 @@ export async function registerInitialAdmin(input: RegisterAdminInput) {
     throw new Error(`Admin passwords must be at least ${MIN_ADMIN_PASSWORD_LENGTH} characters.`);
   }
 
-  const [existingUser, adminCount, passwordHash] = await Promise.all([
-    db.user.findUnique({ where: { email } }),
-    db.user.count({ where: { role: "ADMIN" } }),
-    hashPassword(input.password),
-  ]);
+  const passwordHash = await hashPassword(input.password);
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"initial-admin-setup"}, 0))::text`;
+    const [existingUser, adminCount] = await Promise.all([
+      tx.user.findUnique({ where: { email } }),
+      tx.user.count({ where: { role: "ADMIN" } }),
+    ]);
 
   if (adminCount > 0) {
     throw new Error("An admin account already exists.");
   }
 
   if (existingUser) {
-    return db.user.update({
+    return tx.user.update({
       where: { id: existingUser.id },
       data: {
         name: input.name,
@@ -56,13 +58,14 @@ export async function registerInitialAdmin(input: RegisterAdminInput) {
     });
   }
 
-  return db.user.create({
+  return tx.user.create({
     data: {
       name: input.name,
       email,
       passwordHash,
       role: "ADMIN",
     },
+  });
   });
 }
 

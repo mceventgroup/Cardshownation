@@ -85,8 +85,11 @@ export function useCloudAutosave() {
     }
 
     const unsubscribe = useEditorStore.subscribe((state, previous) => {
-      if (state.cloudSaveStatus === 'saved' && previous.cloudSaveStatus !== 'saved') blockedGeneration = null
-      if (state.currentDocumentHash !== previous.currentDocumentHash || state.documentGeneration !== previous.documentGeneration || state.lastCloudSyncHash !== previous.lastCloudSyncHash || state.hasHydratedFromStorage !== previous.hasHydratedFromStorage) schedule()
+      const saveFinished = state.cloudSaveStatus === 'saved' && previous.cloudSaveStatus !== 'saved'
+      if (saveFinished) blockedGeneration = null
+      // A manual save can finish after newer edits were made. Re-schedule them
+      // after its final status update so it cannot overwrite the waiting state.
+      if (saveFinished || state.currentDocumentHash !== previous.currentDocumentHash || state.documentGeneration !== previous.documentGeneration || state.lastCloudSyncHash !== previous.lastCloudSyncHash || state.hasHydratedFromStorage !== previous.hasHydratedFromStorage) schedule()
     })
     void getCloudSession().then(session => { available = session.available && session.authenticated; schedule() }).catch(() => { /* Linked shows still attempt to save and expose failures. */ })
     const online = () => { retryAt = 0; schedule() }

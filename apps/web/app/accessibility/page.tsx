@@ -1,7 +1,8 @@
+import { publicPageMetadata } from "@/lib/public-metadata";
 import type { Metadata } from "next";
 import { LegalContact, LegalList, LegalPage, LegalSection } from "@/components/legal/legal-page";
 
-export const metadata: Metadata = { title: "Accessibility Statement", description: "Card Show Nation's accessibility commitment and barrier-reporting process." };
+export const metadata: Metadata = publicPageMetadata({ title: "Accessibility Statement", description: "Card Show Nation's accessibility commitment and barrier-reporting process." }, "/accessibility");
 
 const sections = [
   { id: "commitment", label: "Our commitment" }, { id: "standard", label: "Accessibility standard" },

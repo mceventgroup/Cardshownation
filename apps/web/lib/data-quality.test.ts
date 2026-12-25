@@ -87,3 +87,13 @@ test("does not mark a show expired during its final calendar day", () => {
   }), new Date("2026-09-05T20:00:00.000Z"));
   assert.equal(result.approvedPast, false);
 });
+
+test("surfaces event image and unparseable offer data without treating unknown admission as free", () => {
+  const unknown = inspectShowQuality(qualityShow({ admissionPrice: "Ask organizer" }));
+  assert.ok(unknown.missing.includes("Event flyer (site fallback is used)"));
+  assert.ok(unknown.missing.includes("Known USD admission price for event offers"));
+  for (const admissionPrice of ["USD 5", "$5", "5"]) {
+    assert.ok(!inspectShowQuality(qualityShow({ admissionPrice })).missing.includes("Known USD admission price for event offers"));
+  }
+  assert.ok(!inspectShowQuality(qualityShow({ isFree: true, admissionPrice: null })).missing.includes("Admission details"));
+});
