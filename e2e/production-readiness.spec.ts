@@ -94,6 +94,7 @@ test("public submission keeps values after validation errors and confirms a save
   const title = `Audit fixture submission ${Date.now()}`;
   const email = `audit-${Date.now()}@example.com`;
   const fixturePath = resolve("apps/web/data/fixture-submissions.json");
+  const original = await readFile(fixturePath, "utf8");
   try {
     await page.goto("/submit-show");
     await page.locator("#showName").fill(title);
@@ -120,7 +121,27 @@ test("public submission keeps values after validation errors and confirms a save
     const contents = await readFile(fixturePath, "utf8").catch(() => null);
     if (contents) {
       const records = JSON.parse(contents) as Array<{ submitterEmail: string }>;
-      await writeFile(fixturePath, JSON.stringify(records.filter((record) => record.submitterEmail !== email), null, 2));
+      const remaining = records.filter((record) => record.submitterEmail !== email);
+      const unchanged = JSON.stringify(remaining) === JSON.stringify(JSON.parse(original));
+      await writeFile(fixturePath, unchanged ? original : JSON.stringify(remaining, null, 2));
     }
   }
+});
+
+test("selecting a venue closes suggestions until the user edits the name", async ({ page }) => {
+  await page.route("**/api/venues/suggestions?*", route => route.fulfill({
+    json: { venues: [{ id: "test", name: "Maple Hall", address1: "10 Main St", city: "Wichita", state: "KS" }] },
+  }));
+  await page.goto("/submit-show");
+  const input = page.locator("#venueName");
+  const suggestion = page.getByRole("button", { name: /Maple Hall/ });
+  await input.fill("Maple");
+  await suggestion.click();
+  await expect(input).toHaveValue("Maple Hall");
+  await expect(page.locator("#city")).toHaveValue("Wichita");
+  await expect(suggestion).toHaveCount(0);
+  const reopened = await page.waitForRequest("**/api/venues/suggestions?*", { timeout: 750 }).catch(() => null);
+  expect(reopened).toBeNull();
+  await input.fill("Map");
+  await expect(suggestion).toBeVisible();
 });

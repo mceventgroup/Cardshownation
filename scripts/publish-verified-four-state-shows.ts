@@ -47,7 +47,7 @@ async function main() {
     const match = await findDuplicateForPayload(payload);
     assert.ok(!match, "Check existing " + match?.kind + " for " + event.slug + ": " + match?.title);
     const overlap = await db.show.findMany({
-      where: { state: event.state, city: { equals: event.city, mode: "insensitive" },
+      where: { state: event.state, city: { equals: event.city },
         startDate: { lt: dayAfter(event.end) }, endDate: { gte: date(event.start) } },
       select: { title: true, slug: true, status: true },
     });
@@ -64,7 +64,7 @@ async function main() {
     const created: { id: string; slug: string; state: string }[] = [];
     for (const { event, dedupeKey } of pending) {
       const { city, state } = event;
-      const venues = await tx.venue.findMany({ where: { city: { equals: city, mode: "insensitive" }, state }, select: { id: true, name: true, address1: true } });
+      const venues = await tx.venue.findMany({ where: { city: { equals: city }, state }, select: { id: true, name: true, address1: true } });
       const sameName = venues.find(venue => normalized(venue.name) === normalized(event.venue));
       assert.ok(!sameName || addressKey(sameName.address1) === addressKey(event.street), "Verify existing venue address for " + event.slug);
       const venue = sameName ?? await tx.venue.upsert({
@@ -77,7 +77,7 @@ async function main() {
         await tx.venue.updateMany({ where: { id: venue.id, postalCode: null }, data: { postalCode: event.zip } });
       }
       const organizer = await tx.organizer.findFirst({
-        where: { name: { equals: event.organizer, mode: "insensitive" } },
+        where: { name: { equals: event.organizer } },
         orderBy: { createdAt: "asc" },
         select: { id: true },
       }) ?? await tx.organizer.create({

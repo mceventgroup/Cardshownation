@@ -17,6 +17,8 @@
       "env": [
         "DATABASE_URL",
         "CSN_STAGING",
+        "CSN_INDEXING_ENABLED",
+        "VERCEL_ENV",
         "CIRCLE_NODE_TOTAL",
         "TOKIO_WORKER_THREADS",
         "NEXT_PUBLIC_APP_URL",

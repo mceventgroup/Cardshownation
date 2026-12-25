@@ -6,12 +6,12 @@ async function main() {
       status: "APPROVED",
       startDate: { gte: new Date("2026-11-21"), lt: new Date("2027-02-01") },
       OR: [
-        { state: "NJ", title: { contains: "evolving tcg", mode: "insensitive" } },
-        { state: "NJ", city: "Freehold", title: { contains: "convention", mode: "insensitive" } },
-        { state: "NJ", city: "Edison", title: { contains: "Collect-A-Con", mode: "insensitive" } },
-        { state: "WI", city: "Madison", title: { contains: "Madison Card Show", mode: "insensitive" } },
-        { state: "TX", city: "Waxahachie", title: { contains: "TCG", mode: "insensitive" } },
-        { state: "TX", city: "Allen", title: { contains: "Dallas Card Show", mode: "insensitive" } },
+        { state: "NJ", title: { contains: "evolving tcg" } },
+        { state: "NJ", city: "Freehold", title: { contains: "convention" } },
+        { state: "NJ", city: "Edison", title: { contains: "Collect-A-Con" } },
+        { state: "WI", city: "Madison", title: { contains: "Madison Card Show" } },
+        { state: "TX", city: "Waxahachie", title: { contains: "TCG" } },
+        { state: "TX", city: "Allen", title: { contains: "Dallas Card Show" } },
       ],
     },
     select: {

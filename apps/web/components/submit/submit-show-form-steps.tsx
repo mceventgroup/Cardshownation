@@ -22,6 +22,7 @@ export function SubmitShowFormSteps({ categories, inputClass, states, timeOption
   const [showName, setShowName] = useState("");
   const [city, setCity] = useState("");
   const [state, setState] = useState("");
+  const [venueSelected, setVenueSelected] = useState(false);
   const [venueName, setVenueName] = useState("");
   const [venueAddress, setVenueAddress] = useState("");
   const [flyerStatus, setFlyerStatus] = useState("");
@@ -35,18 +36,20 @@ export function SubmitShowFormSteps({ categories, inputClass, states, timeOption
   const [venueSuggestions, setVenueSuggestions] = useState<Array<{ id: string; name: string; address1: string; city: string; state: string }>>([]);
   useEffect(() => {
     setVenueSuggestions([]);
-    if (venueName.trim().length < 2) return;
+    if (venueSelected || venueName.trim().length < 2) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
         const response = await fetch(`/api/venues/suggestions?q=${encodeURIComponent(venueName)}&state=${encodeURIComponent(state)}`, { signal: controller.signal });
-        if (response.ok && !controller.signal.aborted) setVenueSuggestions((await response.json()).venues ?? []);
+        if (!response.ok) return;
+        const result = await response.json();
+        if (!controller.signal.aborted) setVenueSuggestions(result.venues ?? []);
       } catch {
         // Suggestions are optional; entered details remain usable offline.
       }
     }, 300);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [venueName, state]);
+  }, [venueName, state, venueSelected]);
   const dailyDates = useMemo(() => {
     if (!isMultiDay || !startDate || !endDate) return [];
     return listDateRange(startDate, endDate);
@@ -146,7 +149,7 @@ export function SubmitShowFormSteps({ categories, inputClass, states, timeOption
             </div>
             <div>
               <label htmlFor="state" className="mb-2 block text-sm font-medium text-slate-700">State <span className="text-red-600">*</span></label>
-              <select id="state" name="state" required value={state} onChange={(event) => setState(event.target.value)} autoComplete="address-level1" className={inputClass}>
+              <select id="state" name="state" required value={state} onChange={(event) => { setVenueSelected(false); setState(event.target.value); }} autoComplete="address-level1" className={inputClass}>
                 <option value="">Choose a state</option>
                 {states.map((state) => <option key={state.code} value={state.code}>{state.name}</option>)}
               </select>
@@ -156,8 +159,8 @@ export function SubmitShowFormSteps({ categories, inputClass, states, timeOption
           <div className="grid gap-5 sm:grid-cols-2">
             <div>
               <label htmlFor="venueName" className="mb-2 block text-sm font-medium text-slate-700">Venue name <span className="text-red-600">*</span></label>
-              <input id="venueName" name="venueName" type="text" required autoComplete="organization" className={inputClass} placeholder="Hotel, convention center, card shop…" value={venueName} onChange={(event) => setVenueName(event.target.value)} />
-              {venueSuggestions.length > 0 && <div className="mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">{venueSuggestions.map((venue) => <button key={venue.id} type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-brand-50" onClick={() => { setVenueName(venue.name); setVenueAddress(venue.address1); setCity(venue.city); setState(venue.state); setVenueSuggestions([]); }}><span className="font-semibold text-slate-800">{venue.name}</span><span className="block text-xs text-slate-500">{venue.address1} · {venue.city}, {venue.state}</span></button>)}</div>}
+              <input id="venueName" name="venueName" type="text" required autoComplete="organization" className={inputClass} placeholder="Hotel, convention center, card shop…" value={venueName} onChange={(event) => { setVenueSelected(false); setVenueName(event.target.value); }} />
+              {venueSuggestions.length > 0 && <div className="mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">{venueSuggestions.map((venue) => <button key={venue.id} type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-brand-50" onClick={() => { setVenueSelected(true); setVenueName(venue.name); setVenueAddress(venue.address1); setCity(venue.city); setState(venue.state); setVenueSuggestions([]); }}><span className="font-semibold text-slate-800">{venue.name}</span><span className="block text-xs text-slate-500">{venue.address1} · {venue.city}, {venue.state}</span></button>)}</div>}
             </div>
             <div>
               <label htmlFor="venueAddress" className="mb-2 block text-sm font-medium text-slate-700">Street address <span className="font-normal text-slate-400">(optional)</span></label>
